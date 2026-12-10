@@ -15,7 +15,28 @@ set -a && source .env && set +a
 uvicorn app.main:app --host "$APP_HOST" --port "$APP_PORT" --reload
 ```
 
-The provider connects to the configured model proxy. Set `MODEL_BASE_URL` to the proxy address and `MODEL_NAME` to a model exposed by that proxy. `.env` is a template; the application reads process environment variables and does not load the file itself.
+On Windows PowerShell, install `requirements-dev.txt` for tests and start the app with:
+
+```powershell
+python -m pip install -r requirements-dev.txt
+./run.ps1
+```
+
+Open <http://127.0.0.1:8000/ui/> for the chat UI. `/` redirects there, and `/docs` still serves the interactive API documentation.
+
+### Access from other Tailscale devices
+
+Bind the app to this machine's Tailscale address so every node in the tailnet can reach it. On this machine the node is `window` at `100.69.181.45`, and `.env` sets:
+
+```
+APP_HOST=100.69.181.45
+```
+
+Restart with `./run.ps1`, then open <http://100.69.181.45:8000/ui/> from any tailnet device. With this bind address `127.0.0.1` no longer serves the app (tailnet only), which keeps it off the local LAN.
+
+> **Security:** the app has no login. Anyone on the tailnet who can reach the port can use the agent, read/write workspace files, and approve pending tool calls. Restrict it with Tailscale ACLs, or turn Tailscale off on untrusted devices.
+
+The provider connects to the configured model proxy. Set `MODEL_BASE_URL` to the proxy address and `MODEL_NAME` to a model exposed by that proxy. `.env` is a template; the application reads process environment variables and does not load the file itself (`run.ps1` loads it for convenience).
 
 Health check:
 
@@ -49,6 +70,7 @@ The Bedrock Mantle proxy at `100.119.5.0:4098` currently does not validate an in
 
 ## Runtime capabilities
 
+- **Web UI:** single-page chat at `/ui/` with live tool events, session history, tool pickers, and approve/reject cards for pending runs. No build step and no CDN, so it works offline.
 - **Agent loop:** bounded tool-use cycle, configurable step limit, provider abstraction, and event streaming over Server-Sent Events.
 - **Tools:** calculator, current time, workspace file read/write/list/search, and shell command execution. File and shell tools are rooted at `WORKSPACE_ROOT`.
 - **Tool access:** `enabled_tools` limits both the schemas shown to the model and the tools the runtime will execute. Unknown tool names are rejected.
@@ -78,10 +100,11 @@ Interactive API documentation is available at `/docs` while the server is runnin
 
 ## Tests
 
-Run the project suite with:
+Install the test dependency and run the project suite with:
 
 ```bash
-python -m pytest -q
+python -m pip install -r requirements-dev.txt
+python -m pytest
 ```
 
-The tests use scripted providers for deterministic runtime behavior and do not require a live model proxy, except for any explicitly configured provider integration checks.
+`pytest.ini` limits collection to `tests/` and ignores `test_provider.py`, which is a manual live-proxy smoke script. The suite uses scripted providers for deterministic runtime behavior and does not require a live model proxy.

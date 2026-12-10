@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="th">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Personal Agent Runtime</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%92%98%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/ui/css/app.css" />
+  </head>
+  <body>
+    <div class="app">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand-mark">💘</span>
+          <div>
+            <strong>PAR</strong>
+            <small>Personal Agent Runtime</small>
+          </div>
+        </div>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>เซสชัน</h2>
+            <div class="panel-actions">
+              <button id="refresh-sessions" class="icon-btn" title="รีเฟรช">↻</button>
+              <button id="new-session" class="icon-btn primary" title="เซสชันใหม่">+</button>
+            </div>
+          </div>
+          <ul id="session-list" class="session-list">
+            <li class="empty">ยังไม่มีเซสชัน</li>
+          </ul>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>เครื่องมือ</h2>
+            <span id="tool-count" class="badge">0</span>
+          </div>
+          <div id="tool-list" class="tool-list">
+            <p class="empty">กำลังโหลด...</p>
+          </div>
+          <p class="hint">งานเขียนไฟล์/คำสั่งอันตรายจะหยุดรออนุมัติเสมอ</p>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>ตั้งค่า</h2>
+          </div>
+          <label class="field">
+            <span>จำนวน step สูงสุด</span>
+            <input id="max-steps" type="number" min="1" max="20" value="5" />
+          </label>
+          <label class="switch">
+            <input id="enable-mesh" type="checkbox" />
+            <span>เปิด agent mesh (specialist)</span>
+          </label>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>รออนุมัติ</h2>
+            <span id="approval-count" class="badge warn">0</span>
+          </div>
+          <div id="pending-approvals" class="approval-list">
+            <p class="empty">ไม่มีรายการ</p>
+          </div>
+        </section>
+
+        <div class="sidebar-foot">
+          <a href="/docs" target="_blank" rel="noreferrer">API docs</a>
+          <a href="/api/health" target="_blank" rel="noreferrer">Health</a>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <div class="title-block">
+            <h1 id="session-title">แชทใหม่</h1>
+            <p id="session-id-label" class="muted">ยังไม่ได้ระบุ session</p>
+          </div>
+          <span id="status" class="status idle">พร้อม</span>
+        </header>
+
+        <div id="chat" class="chat">
+          <div class="welcome">
+            <h2>สวัสดีครับพี่โจ 👋</h2>
+            <p>พิมพ์คำสั่ง แล้ว agent จะคิด ใช้เครื่องมือ และตอบกลับให้</p>
+            <div class="suggestions">
+              <button type="button" data-prompt="ตอนนี้กี่โมงแล้ว">ตอนนี้กี่โมงแล้ว</button>
+              <button type="button" data-prompt="ช่วยคำนวณ 347 คูณ 29 ให้หน่อย">คำนวณ 347 × 29</button>
+              <button type="button" data-prompt="ช่วยดูว่ามีไฟล์อะไรในโฟลเดอร์นี้บ้าง">ดูไฟล์ในโฟลเดอร์</button>
+            </div>
+          </div>
+        </div>
+
+        <form id="composer" class="composer">
+          <textarea
+            id="prompt"
+            rows="1"
+            placeholder="พิมพ์คำสั่ง... (Enter ส่ง, Shift+Enter ขึ้นบรรทัดใหม่)"
+          ></textarea>
+          <button id="send" type="submit" class="send-btn">
+            <span>ส่ง</span>
+          </button>
+        </form>
+      </main>
+    </div>
+
+    <script src="/ui/js/app.js"></script>
+  </body>
+</html>

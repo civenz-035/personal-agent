@@ -103,6 +103,7 @@ async def list_agent_tools() -> Dict[str, Any]:
     registry = create_default_registry()
     return {
         "tools": registry.list_tools(),
+        "tool_info": registry.list_tool_info(),
         "schemas": registry.to_openai_tools(),
     }
 
@@ -358,7 +359,7 @@ async def run_agent(request: AgentRunRequest):
                 answer=result.answer,
                 stop_reason=result.stop_reason,
                 total_steps=result.total_steps,
-                model=request.model,
+                model=result.model,
                 session_id=request.session_id,
                 trace_id=result.trace_id,
                 usage=result.usage,

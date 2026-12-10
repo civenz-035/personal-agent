@@ -27,6 +27,17 @@ class ToolRegistry:
         """Return all registered tool names."""
         return list(self._tools.keys())
 
+    def list_tool_info(self) -> List[Dict[str, str]]:
+        """Return name, description, and risk level for every registered tool."""
+        return [
+            {
+                "name": tool.name,
+                "description": tool.description,
+                "risk_level": tool.risk_level.value,
+            }
+            for tool in self._tools.values()
+        ]
+
     def to_openai_tools(
         self, allowed_names: Optional[List[str]] = None
     ) -> List[Dict]:
