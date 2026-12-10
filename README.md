@@ -98,6 +98,10 @@ The Bedrock Mantle proxy at `100.119.5.0:4098` currently does not validate an in
 
 Interactive API documentation is available at `/docs` while the server is running.
 
+## Project status
+
+`session_joint.md` is the working handoff: what is finished, what is known to be rough, and what to pick up next. Read it before changing behavior that the UI depends on (streaming, scrolling, approvals).
+
 ## Tests
 
 Install the test dependency and run the project suite with:
