@@ -1,5 +1,5 @@
-/* Personal Agent Runtime - Web UI
- * Talks to the FastAPI backend with plain fetch + SSE. No build step, no CDN.
+/* Personal Agent Runtime - chat-first Web UI
+ * Plain fetch + SSE. No build step, no CDN.
  */
 (() => {
   "use strict";
@@ -16,6 +16,7 @@
     sessionId: null,
     busy: false,
     tools: [],
+    pendingBubble: null,
   };
 
   // ---------------------------------------------------------------- helpers
@@ -27,7 +28,7 @@
     return node;
   }
 
-  function shortId(id, len = 10) {
+  function shortId(id, len = 14) {
     if (!id) return "-";
     return id.length > len ? `${id.slice(0, len)}…` : id;
   }
@@ -62,6 +63,91 @@
     return JSON.stringify(value, null, 2);
   }
 
+  // Tiny markdown renderer: enough for model output, no CDN, no innerHTML risk
+  // (everything is escaped before tags are re-inserted).
+  function escapeHtml(text) {
+    return String(text)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  }
+
+  function renderInline(text) {
+    let html = escapeHtml(text);
+    html = html.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+    html = html.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+    html = html.replace(/(^|[\s(])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+    html = html.replace(/^\s{0,3}#{1,6}\s+(.*)$/gm, "<strong>$1</strong>");
+    return html;
+  }
+
+  const BULLET_RE = /^\s{0,3}[-*+]\s+(.*)$/;
+  const NUMBER_RE = /^\s{0,3}\d+[.)]\s+(.*)$/;
+
+  // Groups consecutive list lines (blank lines between them allowed) into
+  // real <ul>/<ol> so the transcript stays compact instead of showing every
+  // item separated by an empty line.
+  function renderBlocks(text) {
+    const lines = text.split("\n");
+    const out = [];
+    let orderedCount = 0;
+    let i = 0;
+
+    while (i < lines.length) {
+      const ordered = NUMBER_RE.test(lines[i]) && !BULLET_RE.test(lines[i]);
+      const matcher = ordered ? NUMBER_RE : BULLET_RE;
+
+      if (matcher.test(lines[i])) {
+        const items = [];
+        while (i < lines.length) {
+          const match = lines[i].match(matcher);
+          if (match) {
+            items.push(`<li>${renderInline(match[1].replace(/\s+$/, ""))}</li>`);
+            i += 1;
+            continue;
+          }
+          if (lines[i].trim() === "" && i + 1 < lines.length && matcher.test(lines[i + 1])) {
+            i += 1;
+            continue;
+          }
+          break;
+        }
+        if (ordered) {
+          // Models often restart numbering at 1 on every item; number the list
+          // sequentially instead and keep counting across paragraphs.
+          out.push(`<ol start="${orderedCount + 1}">${items.join("")}</ol>`);
+          orderedCount += items.length;
+        } else {
+          out.push(`<ul>${items.join("")}</ul>`);
+        }
+        continue;
+      }
+
+      out.push(renderInline(lines[i]));
+      i += 1;
+    }
+
+    return out.join("\n");
+  }
+
+  function renderMarkdown(raw) {
+    if (!raw) return "";
+    const segments = String(raw).split("```");
+    let html = "";
+    for (let i = 0; i < segments.length; i += 1) {
+      const segment = segments[i];
+      if (i % 2 === 1) {
+        // Odd segments are fenced code; an unclosed fence while streaming is
+        // still shown as code so the text never jumps around.
+        const body = segment.replace(/^[\w+#-]*\n?/, "").replace(/\n$/, "");
+        html += `<pre><code>${escapeHtml(body)}</code></pre>`;
+      } else {
+        html += renderBlocks(segment);
+      }
+    }
+    return html;
+  }
+
   function setStatus(text, kind = "idle") {
     const status = $("#status");
     status.textContent = text;
@@ -72,16 +158,36 @@
     state.busy = value;
     $("#send").disabled = value;
     $("#prompt").disabled = value;
-    if (value) {
-      setStatus("กำลังทำงาน...", "busy");
-    } else {
-      setStatus("พร้อม", "idle");
-    }
+    setStatus(value ? "กำลังทำงาน..." : "พร้อม", value ? "busy" : "idle");
   }
 
-  function scrollChat() {
+  // ------------------------------------------------------------ chat scroll
+  // Auto-follow stays on until the reader scrolls up; after that incoming
+  // tokens never yank the view back to the bottom.
+
+  let autoFollow = true;
+  let ignoreScrollUntil = 0;
+
+  function distanceFromBottom() {
     const chat = $("#chat");
+    return chat.scrollHeight - chat.scrollTop - chat.clientHeight;
+  }
+
+  function updateScrollHint() {
+    const button = $("#scroll-bottom");
+    if (button) button.classList.toggle("hidden", distanceFromBottom() < 80);
+  }
+
+  function scrollChat(force = false) {
+    const chat = $("#chat");
+    if (force) autoFollow = true;
+    if (!autoFollow) {
+      updateScrollHint();
+      return;
+    }
+    ignoreScrollUntil = performance.now() + 200;
     chat.scrollTop = chat.scrollHeight;
+    updateScrollHint();
   }
 
   async function api(path, options = {}) {
@@ -102,6 +208,54 @@
     return response;
   }
 
+  // ---------------------------------------------------------------- chrome
+
+  function closeMenus() {
+    for (const [button, menu] of [
+      ["#tools-btn", "#tools-menu"],
+      ["#settings-btn", "#settings-menu"],
+    ]) {
+      $(menu).hidden = true;
+      $(button).setAttribute("aria-expanded", "false");
+    }
+  }
+
+  function toggleMenu(buttonSel, menuSel) {
+    const menu = $(menuSel);
+    const willOpen = menu.hidden;
+    closeMenus();
+    menu.hidden = !willOpen;
+    $(buttonSel).setAttribute("aria-expanded", String(willOpen));
+  }
+
+  function openSidebar() {
+    document.body.classList.add("sidebar-open");
+    syncBackdrop();
+  }
+
+  function closeSidebar() {
+    document.body.classList.remove("sidebar-open");
+    syncBackdrop();
+  }
+
+  function openApprovals() {
+    document.body.classList.add("approvals-open");
+    syncBackdrop();
+  }
+
+  function closeApprovals() {
+    document.body.classList.remove("approvals-open");
+    syncBackdrop();
+  }
+
+  function syncBackdrop() {
+    const shelfOpen =
+      document.body.classList.contains("sidebar-open") &&
+      window.innerWidth < 900;
+    const drawerOpen = document.body.classList.contains("approvals-open");
+    $("#backdrop").hidden = !(shelfOpen || drawerOpen);
+  }
+
   // ---------------------------------------------------------------- chat UI
 
   function removeWelcome() {
@@ -112,15 +266,12 @@
   function addUserMessage(text) {
     removeWelcome();
     const root = el("div", "msg user");
-    root.appendChild(el("div", "avatar", "🧑"));
-    const body = el("div", "body");
-    body.appendChild(el("div", "text", text));
-    root.appendChild(body);
+    root.appendChild(el("div", "text", text));
     $("#chat").appendChild(root);
-    scrollChat();
+    scrollChat(true);
   }
 
-  function addLogEntry(logEl, kind, label, payload, isError = false) {
+  function addLogEntry(bubble, kind, label, payload, isError = false) {
     const line = el("div", `log-line ${kind}${isError ? " error" : ""}`);
     line.appendChild(el("span", "log-name", label));
     if (payload !== undefined && payload !== null && payload !== "") {
@@ -131,7 +282,8 @@
       details.appendChild(el("pre", null, pretty(payload)));
       line.appendChild(details);
     }
-    logEl.appendChild(line);
+    bubble.log.appendChild(line);
+    bubble.refreshSummary();
     scrollChat();
   }
 
@@ -141,25 +293,78 @@
     root.appendChild(el("div", "avatar", "💘"));
 
     const body = el("div", "body");
-    const log = el("div", "worklog");
+
+    const details = document.createElement("details");
+    details.className = "worklog";
+    details.open = true;
+    const summary = el("summary", null, "กำลังทำงาน...");
+    const log = el("div", "worklog-body");
+    details.append(summary, log);
+
     const text = el("div", "text thinking");
     for (let i = 0; i < 3; i += 1) text.appendChild(el("i"));
     text.appendChild(el("span", null, " กำลังคิด..."));
 
-    body.appendChild(log);
-    body.appendChild(text);
+    const meta = el("div", "msg-meta hidden");
+
+    body.append(details, text, meta);
     root.appendChild(body);
     $("#chat").appendChild(root);
-    scrollChat();
+    scrollChat(true);
 
-    const setText = (value) => {
-      const content = value === undefined || value === null ? "" : String(value);
+    let model = "";
+    let streaming = false;
+    let queue = "";
+    let raf = null;
+    let pendingFinal = null;
+
+    const cancelTyping = () => {
+      queue = "";
+      pendingFinal = null;
+      if (raf !== null) {
+        cancelAnimationFrame(raf);
+        raf = null;
+      }
+    };
+
+    let rawText = "";
+
+    const paint = () => {
+      text.innerHTML = renderMarkdown(rawText) || "(ไม่มีคำตอบ)";
+    };
+
+    const finalizeText = (value) => {
+      streaming = false;
+      rawText = value === undefined || value === null ? "" : String(value);
       text.className = "text";
-      text.textContent = content || "(ไม่มีคำตอบ)";
+      paint();
       scrollChat();
     };
 
+    // Reads queued chunks a few characters per frame so even large SSE
+    // chunks feel like live typing. Markdown is re-rendered per frame so the
+    // text never flashes raw ** or ``` markers.
+    const flush = () => {
+      if (queue.length > 0) {
+        const step = Math.max(1, Math.ceil(queue.length / 20));
+        rawText += queue.slice(0, step);
+        queue = queue.slice(step);
+        paint();
+        scrollChat();
+        raf = requestAnimationFrame(flush);
+        return;
+      }
+      raf = null;
+      if (pendingFinal !== null) {
+        const value = pendingFinal;
+        pendingFinal = null;
+        finalizeText(value);
+      }
+    };
+
     const showThinking = () => {
+      cancelTyping();
+      streaming = false;
       text.className = "text thinking";
       text.replaceChildren();
       for (let i = 0; i < 3; i += 1) text.appendChild(el("i"));
@@ -167,11 +372,77 @@
       scrollChat();
     };
 
-    return { root, log, text, setText, showThinking };
+    const bubble = {
+      root,
+      log,
+      summary,
+      text,
+      meta,
+      setText(value) {
+        cancelTyping();
+        finalizeText(value);
+      },
+      // Used by final_answer: let any queued characters finish first.
+      setFinalText(value) {
+        const content = value === undefined || value === null ? "" : String(value);
+        if (raf !== null || queue.length > 0) {
+          pendingFinal = content;
+          return;
+        }
+        finalizeText(content);
+      },
+      appendToken(value) {
+        if (!value) return;
+        if (!streaming) {
+          streaming = true;
+          rawText = "";
+          text.className = "text streaming";
+          text.textContent = "";
+        }
+        queue += value;
+        if (raf === null) raf = requestAnimationFrame(flush);
+      },
+      showThinking,
+      addLog(label, kind = "note", payload) {
+        addLogEntry(bubble, kind, label, payload);
+      },
+      commitStream() {
+        const content = (rawText + queue).trim();
+        if (streaming && content) {
+          addLogEntry(bubble, "note", "💬 ข้อความระหว่างทำงาน", content);
+        }
+        rawText = "";
+        showThinking();
+      },
+      setMeta(value) {
+        if (!value) {
+          meta.classList.add("hidden");
+          return;
+        }
+        meta.textContent = value;
+        meta.classList.remove("hidden");
+      },
+      setModel(value) {
+        model = value || model;
+      },
+      refreshSummary() {
+        const count = log.children.length;
+        details.classList.remove("hidden");
+        summary.textContent =
+          count === 0 ? "กำลังทำงาน..." : `รายละเอียดการทำงาน · ${count} รายการ`;
+      },
+      finish() {
+        details.open = false;
+        details.classList.toggle("hidden", log.children.length === 0);
+      },
+      get model() {
+        return model;
+      },
+    };
+    return bubble;
   }
 
   function renderHistory(messages) {
-    removeWelcome();
     const chat = $("#chat");
     chat.replaceChildren();
 
@@ -188,26 +459,32 @@
     }
 
     for (const msg of visible) {
-      const root = el("div", `msg ${msg.role === "user" ? "user" : "agent"}`);
-      root.appendChild(
-        el("div", "avatar", msg.role === "user" ? "🧑" : "💘")
-      );
-      const body = el("div", "body");
-      body.appendChild(el("div", "text", msg.content));
-      root.appendChild(body);
-      chat.appendChild(root);
+      if (msg.role === "user") {
+        const root = el("div", "msg user");
+        root.appendChild(el("div", "text", msg.content));
+        chat.appendChild(root);
+      } else {
+        const root = el("div", "msg agent");
+        root.appendChild(el("div", "avatar", "💘"));
+        const body = el("div", "body");
+        const text = el("div", "text");
+        text.innerHTML = renderMarkdown(msg.content);
+        body.appendChild(text);
+        root.appendChild(body);
+        chat.appendChild(root);
+      }
     }
-    scrollChat();
+    scrollChat(true);
   }
 
   function buildWelcome() {
     const welcome = el("div", "welcome");
-    const title = el("h2", null, "สวัสดีครับพี่โจ 👋");
-    const subtitle = el(
-      "p",
-      null,
-      "พิมพ์คำสั่ง แล้ว agent จะคิด ใช้เครื่องมือ และตอบกลับให้"
+    welcome.appendChild(el("div", "welcome-mark", "💘"));
+    welcome.appendChild(el("h2", null, "วันนี้ให้ช่วยอะไรดีครับ"));
+    welcome.appendChild(
+      el("p", null, "พิมพ์คำสั่ง แล้ว agent จะคิด ใช้เครื่องมือ และตอบกลับให้")
     );
+
     const suggestions = el("div", "suggestions");
     const prompts = [
       "ตอนนี้กี่โมงแล้ว",
@@ -220,7 +497,7 @@
       button.dataset.prompt = prompt;
       suggestions.appendChild(button);
     }
-    welcome.append(title, subtitle, suggestions);
+    welcome.appendChild(suggestions);
     return welcome;
   }
 
@@ -238,8 +515,7 @@
     }
     if (dataLines.length === 0) return null;
     try {
-      const payload = JSON.parse(dataLines.join("\n"));
-      return { event, payload };
+      return { event, payload: JSON.parse(dataLines.join("\n")) };
     } catch {
       return null;
     }
@@ -271,32 +547,66 @@
     }
   }
 
+  function usageLine(usage, steps) {
+    if (!usage) return "";
+    const total = usage.total_tokens || 0;
+    const stepText = steps ? `${steps} step` : "";
+    const tokenText = total ? `${total.toLocaleString("th-TH")} tokens` : "";
+    return [stepText, tokenText].filter(Boolean).join(" · ");
+  }
+
   function handleAgentEvent(bubble, eventName, payload) {
     const data = payload.data || {};
     switch (eventName) {
       case "run_started":
-        addLogEntry(bubble.log, "run", `▶ เริ่มทำงาน (${data.model || "model"})`);
+        bubble.setModel(data.model);
+        addLogEntry(bubble, "run", `▶ เริ่มทำงาน (${data.model || "model"})`);
         break;
       case "step_started":
-        addLogEntry(bubble.log, "step", `— step ${payload.step_number}`);
+        bubble.showThinking();
+        addLogEntry(bubble, "step", `— step ${payload.step_number}`);
+        break;
+      case "token":
+        bubble.appendToken(data.text);
         break;
       case "tool_call":
-        addLogEntry(bubble.log, "tool", `→ ${data.name}`, data.arguments);
+        bubble.commitStream();
+        addLogEntry(bubble, "tool", `→ ${data.name}`, data.arguments);
         break;
       case "tool_result":
-        addLogEntry(bubble.log, "result", `← ${data.name}`, data.output, data.is_error);
+        addLogEntry(
+          bubble,
+          "result",
+          `← ${data.name}`,
+          data.output,
+          Boolean(data.is_error)
+        );
         break;
       case "awaiting_approval":
-        bubble.setText("⏸ หยุดรออนุมัติ — ดูการ์ดด้านซ้ายหรือรายการรออนุมัติ");
+        state.pendingBubble = bubble;
+        addLogEntry(bubble, "wait", "⏸ รออนุมัติ", (data.pending_tool_calls || []).map((c) => c.name).join(", ") || "");
+        bubble.setText("⏸ หยุดรออนุมัติ — เปิดแผงด้านขวาเพื่อยืนยัน");
+        bubble.setMeta("รอการอนุมัติจากพี่โจ");
+        bubble.finish();
+        openApprovals();
         break;
       case "final_answer":
-        bubble.setText(data.answer);
+        bubble.setFinalText(data.answer);
+        bubble.setMeta(
+          [bubble.model, usageLine(data.usage, payload.step_number)]
+            .filter(Boolean)
+            .join(" · ")
+        );
+        bubble.finish();
         break;
       case "max_steps":
         bubble.setText(data.answer || "หยุดเพราะใช้ครบจำนวน step ที่กำหนด");
+        bubble.setMeta(usageLine(data.usage, payload.step_number));
+        bubble.finish();
         break;
       case "error":
         bubble.setText(`❌ เกิดข้อผิดพลาด: ${data.detail || "unknown error"}`);
+        bubble.finish();
         break;
       default:
         break;
@@ -318,10 +628,12 @@
     if (!state.sessionId) {
       state.sessionId = `s-${Date.now().toString(36)}`;
       $("#session-id-label").textContent = state.sessionId;
-      $("#session-title").textContent = preview(prompt, 40);
+      $("#session-title").textContent = preview(prompt, 44);
     }
 
+    closeMenus();
     addUserMessage(prompt);
+    state.pendingBubble = null;
     const bubble = createAgentBubble();
     setBusy(true);
 
@@ -342,6 +654,7 @@
       await Promise.all([loadSessions(), loadApprovals()]);
     } catch (error) {
       bubble.setText(`❌ เรียก agent ไม่สำเร็จ: ${error.message}`);
+      bubble.finish();
       setStatus("ผิดพลาด", "error");
     } finally {
       setBusy(false);
@@ -369,7 +682,7 @@
 
       const open = el("button", "session-open");
       open.type = "button";
-      open.appendChild(el("span", "sid", shortId(session.session_id, 16)));
+      open.appendChild(el("span", "sid", shortId(session.session_id, 18)));
       open.appendChild(
         el(
           "span",
@@ -392,20 +705,23 @@
   async function openSession(sessionId) {
     if (state.busy) return;
     try {
-      const response = await api(`/api/agent/sessions/${encodeURIComponent(sessionId)}`);
+      const response = await api(
+        `/api/agent/sessions/${encodeURIComponent(sessionId)}`
+      );
       const data = await response.json();
       state.sessionId = sessionId;
       $("#session-title").textContent = "เซสชันเดิม";
       $("#session-id-label").textContent = sessionId;
       renderHistory(data.messages || []);
       await loadSessions();
+      if (window.innerWidth < 900) closeSidebar();
     } catch (error) {
       setStatus(`เปิดเซสชันไม่ได้: ${error.message}`, "error");
     }
   }
 
   async function deleteSession(sessionId) {
-    if (!window.confirm(`ลบเซสชัน ${shortId(sessionId, 16)} ?`)) return;
+    if (!window.confirm(`ลบเซสชัน ${shortId(sessionId, 18)} ?`)) return;
     try {
       await api(`/api/agent/sessions/${encodeURIComponent(sessionId)}`, {
         method: "DELETE",
@@ -419,6 +735,7 @@
 
   function newSession() {
     state.sessionId = null;
+    state.pendingBubble = null;
     $("#session-title").textContent = "แชทใหม่";
     $("#session-id-label").textContent = "ยังไม่ได้ระบุ session";
     $("#chat").replaceChildren(buildWelcome());
@@ -427,6 +744,7 @@
     document
       .querySelectorAll(".session-item.active")
       .forEach((node) => node.classList.remove("active"));
+    if (window.innerWidth < 900) closeSidebar();
   }
 
   // ---------------------------------------------------------------- tools
@@ -459,12 +777,13 @@
       if (tool.description) {
         meta.appendChild(el("span", "tool-desc", tool.description));
       }
-      const risk = el(
-        "span",
-        `risk ${tool.risk_level}`,
-        RISK_LABEL[tool.risk_level] || tool.risk_level
+      meta.appendChild(
+        el(
+          "span",
+          `risk ${tool.risk_level}`,
+          RISK_LABEL[tool.risk_level] || tool.risk_level
+        )
       );
-      meta.appendChild(risk);
       item.appendChild(meta);
       list.appendChild(item);
     }
@@ -494,9 +813,10 @@
     if (calls.length === 0) {
       card.appendChild(el("div", "tool-name", "รายการรออนุมัติ"));
     }
-    card.appendChild(el("div", "hint", `run ${shortId(approval.run_id)}`));
+    card.appendChild(el("div", "run-id", `run ${shortId(approval.run_id, 16)}`));
 
     const actions = el("div", "approval-actions");
+
     const approve = el("button", "approve", "อนุมัติ");
     approve.type = "button";
     approve.addEventListener("click", () => decideApproval(approval.run_id, true));
@@ -519,8 +839,11 @@
       container.replaceChildren();
 
       $("#approval-count").textContent = String(approvals.length);
+      $("#approvals-btn").classList.toggle("hidden", approvals.length === 0);
+
       if (approvals.length === 0) {
         container.appendChild(el("p", "empty", "ไม่มีรายการ"));
+        if (document.body.classList.contains("approvals-open")) closeApprovals();
         return;
       }
       for (const approval of approvals) {
@@ -533,9 +856,49 @@
     }
   }
 
+  // Resumed runs are blocking (no SSE), so replay their steps into the
+  // work log once the result comes back.
+  function renderResultSteps(bubble, result) {
+    for (const step of result.steps || []) {
+      bubble.addLog(`— step ${step.step_number}`, "step");
+      const results = step.tool_results || [];
+      for (const call of step.tool_calls || []) {
+        bubble.addLog(`→ ${call.name}`, "tool", call.arguments);
+        const record = results.find((r) => r.tool_call_id === call.id);
+        if (record) {
+          bubble.addLog(
+            `← ${record.name}`,
+            "result",
+            record.output,
+            Boolean(record.is_error)
+          );
+        }
+      }
+    }
+  }
+
+  function resultText(result) {
+    if (result.stop_reason === "max_steps") {
+      return "⏹ หยุดเพราะใช้ครบจำนวน step ที่กำหนด — ลองเพิ่ม max step ในเมนูตั้งค่า";
+    }
+    return result.answer || "(ไม่มีคำตอบ)";
+  }
+
   async function decideApproval(runId, approved) {
     if (state.busy) return;
     setBusy(true);
+
+    // Continue inside the bubble that paused, instead of stacking a new one
+    // for every approval round.
+    const bubble = state.pendingBubble || createAgentBubble();
+    state.pendingBubble = bubble;
+    bubble.addLog(
+      approved ? "✅ อนุมัติแล้ว" : "⛔ ปฏิเสธแล้ว",
+      approved ? "run" : "error"
+    );
+    bubble.setText(approved ? "▶ กำลังทำต่อหลังอนุมัติ..." : "⛔ ปฏิเสธคำสั่งแล้ว กำลังสรุปผล...");
+    bubble.setMeta("");
+
     try {
       const response = await api(
         `/api/agent/approvals/${encodeURIComponent(runId)}`,
@@ -548,15 +911,29 @@
         }
       );
       const result = await response.json();
-      const bubble = createAgentBubble();
+      renderResultSteps(bubble, result);
+
       if (result.stop_reason === "awaiting_approval") {
-        bubble.setText("⏸ ยังมีรายการรออนุมัติอีกรอบ");
+        bubble.setText("⏸ ยังมีรายการรออนุมัติอีกรอบ — ยืนยันในแผงด้านขวา");
+        bubble.setMeta("รอการอนุมัติจากพี่โจ");
+        bubble.finish();
+        openApprovals();
       } else {
-        bubble.setText(result.answer);
+        bubble.setText(resultText(result));
+        bubble.setMeta(
+          [result.model, usageLine(result.usage, result.total_steps)]
+            .filter(Boolean)
+            .join(" · ")
+        );
+        bubble.finish();
+        state.pendingBubble = null;
       }
       await Promise.all([loadApprovals(), loadSessions()]);
     } catch (error) {
-      setStatus(`อนุมัติไม่สำเร็จ: ${error.message}`, "error");
+      bubble.setText(`❌ อนุมัติไม่สำเร็จ: ${error.message}`);
+      bubble.finish();
+      state.pendingBubble = null;
+      setStatus("อนุมัติไม่สำเร็จ", "error");
     } finally {
       setBusy(false);
     }
@@ -566,10 +943,86 @@
 
   function autoGrow(textarea) {
     textarea.style.height = "auto";
-    textarea.style.height = `${Math.min(textarea.scrollHeight, 180)}px`;
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 160)}px`;
   }
 
   function bind() {
+    if (window.innerWidth >= 900) {
+      document.body.classList.add("sidebar-open");
+    }
+
+    $("#sidebar-toggle").addEventListener("click", () => {
+      if (document.body.classList.contains("sidebar-open")) closeSidebar();
+      else openSidebar();
+    });
+    $("#sidebar-close").addEventListener("click", closeSidebar);
+    $("#approvals-btn").addEventListener("click", () => {
+      if (document.body.classList.contains("approvals-open")) closeApprovals();
+      else openApprovals();
+    });
+    $("#drawer-close").addEventListener("click", closeApprovals);
+
+    $("#scroll-bottom").addEventListener("click", () => scrollChat(true));
+
+    const chat = $("#chat");
+    chat.addEventListener(
+      "scroll",
+      () => {
+        if (performance.now() < ignoreScrollUntil) return;
+        autoFollow = distanceFromBottom() < 80;
+        updateScrollHint();
+      },
+      { passive: true }
+    );
+    chat.addEventListener(
+      "wheel",
+      (event) => {
+        if (event.deltaY < 0) {
+          autoFollow = false;
+          updateScrollHint();
+        }
+      },
+      { passive: true }
+    );
+    chat.addEventListener("touchmove", updateScrollHint, { passive: true });
+
+    $("#tools-btn").addEventListener("click", () =>
+      toggleMenu("#tools-btn", "#tools-menu")
+    );
+    $("#settings-btn").addEventListener("click", () =>
+      toggleMenu("#settings-btn", "#settings-menu")
+    );
+
+    $("#backdrop").addEventListener("click", () => {
+      closeMenus();
+      closeApprovals();
+      closeSidebar();
+    });
+
+    document.addEventListener("click", (event) => {
+      if (!event.target.closest(".menu-wrap")) closeMenus();
+      const target = event.target.closest("[data-prompt]");
+      if (target) {
+        $("#prompt").value = target.dataset.prompt;
+        $("#composer").requestSubmit();
+      }
+    });
+
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      closeMenus();
+      closeApprovals();
+      if (window.innerWidth < 900) closeSidebar();
+    });
+
+    window.addEventListener("resize", () => {
+      if (window.innerWidth >= 900) {
+        document.body.classList.add("sidebar-open");
+      }
+      syncBackdrop();
+      if (autoFollow) scrollChat();
+    });
+
     $("#composer").addEventListener("submit", (event) => {
       event.preventDefault();
       const prompt = $("#prompt").value;
@@ -588,19 +1041,15 @@
     $("#prompt").addEventListener("input", (event) => autoGrow(event.target));
     $("#new-session").addEventListener("click", newSession);
     $("#refresh-sessions").addEventListener("click", () => loadSessions());
-
-    document.addEventListener("click", (event) => {
-      const target = event.target.closest("[data-prompt]");
-      if (!target) return;
-      $("#prompt").value = target.dataset.prompt;
-      $("#composer").requestSubmit();
-    });
   }
 
   async function init() {
     bind();
+    syncBackdrop();
     setStatus("พร้อม", "idle");
     await Promise.all([loadTools(), loadSessions(), loadApprovals()]);
+    autoGrow($("#prompt"));
+    updateScrollHint();
   }
 
   document.addEventListener("DOMContentLoaded", init);

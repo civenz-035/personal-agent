@@ -70,7 +70,7 @@ The Bedrock Mantle proxy at `100.119.5.0:4098` currently does not validate an in
 
 ## Runtime capabilities
 
-- **Web UI:** single-page chat at `/ui/` with live tool events, session history, tool pickers, and approve/reject cards for pending runs. No build step and no CDN, so it works offline.
+- **Web UI:** chat-first single-page UI at `/ui/` in a dark neutral theme (OpenCode-style grays). Full-height layout with no page scroll: sidebar slides in/out, tools and settings live in dropdown menus, pending approvals slide over from the right, and only the transcript scrolls. Answers stream token by token with a typing caret, the transcript auto-follows new output until you scroll up (then a jump-to-latest button appears), and the work log stays collapsed per message. No build step and no CDN, so it works offline.
 - **Agent loop:** bounded tool-use cycle, configurable step limit, provider abstraction, and event streaming over Server-Sent Events.
 - **Tools:** calculator, current time, workspace file read/write/list/search, and shell command execution. File and shell tools are rooted at `WORKSPACE_ROOT`.
 - **Tool access:** `enabled_tools` limits both the schemas shown to the model and the tools the runtime will execute. Unknown tool names are rejected.

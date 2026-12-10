@@ -10,6 +10,7 @@ from app.providers.base import ToolCall
 AgentEventType = Literal[
     "run_started",
     "step_started",
+    "token",
     "tool_call",
     "tool_result",
     "awaiting_approval",

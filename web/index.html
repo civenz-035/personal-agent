@@ -2,7 +2,7 @@
 <html lang="th">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Personal Agent Runtime</title>
     <link
       rel="icon"
@@ -11,103 +11,135 @@
     <link rel="stylesheet" href="/ui/css/app.css" />
   </head>
   <body>
-    <div class="app">
-      <aside class="sidebar">
+    <div class="backdrop" id="backdrop" hidden></div>
+
+    <aside class="sidebar" id="sidebar" aria-label="แถบด้านข้าง">
+      <div class="sidebar-top">
         <div class="brand">
           <span class="brand-mark">💘</span>
-          <div>
-            <strong>PAR</strong>
-            <small>Personal Agent Runtime</small>
-          </div>
+          <span class="brand-name">PAR</span>
         </div>
+        <button id="sidebar-close" class="icon-btn ghost" type="button" title="ปิดแถบ">✕</button>
+      </div>
 
-        <section class="panel">
-          <div class="panel-head">
-            <h2>เซสชัน</h2>
-            <div class="panel-actions">
-              <button id="refresh-sessions" class="icon-btn" title="รีเฟรช">↻</button>
-              <button id="new-session" class="icon-btn primary" title="เซสชันใหม่">+</button>
-            </div>
-          </div>
-          <ul id="session-list" class="session-list">
-            <li class="empty">ยังไม่มีเซสชัน</li>
-          </ul>
-        </section>
+      <button id="new-session" class="new-chat" type="button">
+        <span class="plus">+</span> แชทใหม่
+      </button>
 
-        <section class="panel">
-          <div class="panel-head">
-            <h2>เครื่องมือ</h2>
-            <span id="tool-count" class="badge">0</span>
-          </div>
-          <div id="tool-list" class="tool-list">
-            <p class="empty">กำลังโหลด...</p>
-          </div>
-          <p class="hint">งานเขียนไฟล์/คำสั่งอันตรายจะหยุดรออนุมัติเสมอ</p>
-        </section>
+      <div class="side-label">
+        <span>เซสชัน</span>
+        <button id="refresh-sessions" class="icon-btn ghost tiny" type="button" title="รีเฟรช">↻</button>
+      </div>
+      <ul id="session-list" class="session-list">
+        <li class="empty">ยังไม่มีเซสชัน</li>
+      </ul>
 
-        <section class="panel">
-          <div class="panel-head">
-            <h2>ตั้งค่า</h2>
-          </div>
-          <label class="field">
-            <span>จำนวน step สูงสุด</span>
-            <input id="max-steps" type="number" min="1" max="20" value="5" />
-          </label>
-          <label class="switch">
-            <input id="enable-mesh" type="checkbox" />
-            <span>เปิด agent mesh (specialist)</span>
-          </label>
-        </section>
-
-        <section class="panel">
-          <div class="panel-head">
-            <h2>รออนุมัติ</h2>
-            <span id="approval-count" class="badge warn">0</span>
-          </div>
-          <div id="pending-approvals" class="approval-list">
-            <p class="empty">ไม่มีรายการ</p>
-          </div>
-        </section>
-
-        <div class="sidebar-foot">
-          <a href="/docs" target="_blank" rel="noreferrer">API docs</a>
+      <div class="sidebar-foot">
+        <div class="foot-links">
+          <a href="/docs" target="_blank" rel="noreferrer">API</a>
           <a href="/api/health" target="_blank" rel="noreferrer">Health</a>
         </div>
-      </aside>
+        <span class="foot-note">PAR v0.1</span>
+      </div>
+    </aside>
 
-      <main class="main">
-        <header class="topbar">
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="sidebar-toggle" class="icon-btn" type="button" title="เมนู">☰</button>
           <div class="title-block">
             <h1 id="session-title">แชทใหม่</h1>
-            <p id="session-id-label" class="muted">ยังไม่ได้ระบุ session</p>
-          </div>
-          <span id="status" class="status idle">พร้อม</span>
-        </header>
-
-        <div id="chat" class="chat">
-          <div class="welcome">
-            <h2>สวัสดีครับพี่โจ 👋</h2>
-            <p>พิมพ์คำสั่ง แล้ว agent จะคิด ใช้เครื่องมือ และตอบกลับให้</p>
-            <div class="suggestions">
-              <button type="button" data-prompt="ตอนนี้กี่โมงแล้ว">ตอนนี้กี่โมงแล้ว</button>
-              <button type="button" data-prompt="ช่วยคำนวณ 347 คูณ 29 ให้หน่อย">คำนวณ 347 × 29</button>
-              <button type="button" data-prompt="ช่วยดูว่ามีไฟล์อะไรในโฟลเดอร์นี้บ้าง">ดูไฟล์ในโฟลเดอร์</button>
-            </div>
+            <span id="session-id-label" class="muted">ยังไม่ได้ระบุ session</span>
           </div>
         </div>
 
+        <div class="topbar-right">
+          <span id="status" class="status idle">พร้อม</span>
+
+          <button id="approvals-btn" class="chip-btn warn hidden" type="button" title="รายการรออนุมัติ">
+            <span class="dot"></span>
+            <span>รออนุมัติ</span>
+            <span id="approval-count" class="pill">0</span>
+          </button>
+
+          <div class="menu-wrap">
+            <button id="tools-btn" class="chip-btn" type="button" aria-haspopup="true" aria-expanded="false">
+              เครื่องมือ <span id="tool-count" class="pill">0</span>
+            </button>
+            <div id="tools-menu" class="dropdown" hidden>
+              <div class="dropdown-head">
+                <span>เครื่องมือที่เปิดใช้</span>
+                <span class="muted tiny">ป้ายสี = ระดับความเสี่ยง</span>
+              </div>
+              <div id="tool-list" class="tool-list">
+                <p class="empty">กำลังโหลด...</p>
+              </div>
+              <p class="dropdown-note">งานเขียนไฟล์/คำสั่งอันตรายจะหยุดรออนุมัติเสมอ</p>
+            </div>
+          </div>
+
+          <div class="menu-wrap">
+            <button id="settings-btn" class="chip-btn" type="button" aria-haspopup="true" aria-expanded="false">
+              ตั้งค่า
+            </button>
+            <div id="settings-menu" class="dropdown narrow" hidden>
+              <label class="field">
+                <span>จำนวน step สูงสุด</span>
+                <input id="max-steps" type="number" min="1" max="20" value="5" />
+              </label>
+              <label class="switch">
+                <input id="enable-mesh" type="checkbox" />
+                <span>เปิด agent mesh</span>
+              </label>
+              <p class="dropdown-note">mesh = ให้หัวหน้า agent เรียก specialist ช่วยงาน</p>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <div id="chat" class="chat">
+        <div class="welcome">
+          <div class="welcome-mark">💘</div>
+          <h2>วันนี้ให้ช่วยอะไรดีครับ</h2>
+          <p>พิมพ์คำสั่ง แล้ว agent จะคิด ใช้เครื่องมือ และตอบกลับให้</p>
+          <div class="suggestions">
+            <button type="button" data-prompt="ตอนนี้กี่โมงแล้ว">ตอนนี้กี่โมงแล้ว</button>
+            <button type="button" data-prompt="ช่วยคำนวณ 347 คูณ 29 ให้หน่อย">คำนวณ 347 × 29</button>
+            <button type="button" data-prompt="ช่วยดูว่ามีไฟล์อะไรในโฟลเดอร์นี้บ้าง">ดูไฟล์ในโฟลเดอร์</button>
+          </div>
+        </div>
+      </div>
+
+      <button id="scroll-bottom" class="scroll-bottom hidden" type="button" title="ไปข้อความล่าสุด">
+        ↓
+      </button>
+
+      <div class="composer-wrap">
         <form id="composer" class="composer">
           <textarea
             id="prompt"
             rows="1"
-            placeholder="พิมพ์คำสั่ง... (Enter ส่ง, Shift+Enter ขึ้นบรรทัดใหม่)"
+            placeholder="พิมพ์คำสั่ง..."
+            autocomplete="off"
           ></textarea>
-          <button id="send" type="submit" class="send-btn">
-            <span>ส่ง</span>
-          </button>
+          <button id="send" class="send-btn" type="submit" title="ส่ง (Enter)">↑</button>
         </form>
-      </main>
-    </div>
+        <p class="composer-hint">Enter ส่ง · Shift+Enter ขึ้นบรรทัดใหม่</p>
+      </div>
+    </main>
+
+    <aside class="drawer" id="approvals-drawer" aria-label="รายการรออนุมัติ">
+      <div class="drawer-head">
+        <div>
+          <h2>รออนุมัติ</h2>
+          <p class="muted tiny">agent หยุดรอ เพราะจะทำงานที่ต้องให้พี่โจยืนยัน</p>
+        </div>
+        <button id="drawer-close" class="icon-btn ghost" type="button" title="ปิด">✕</button>
+      </div>
+      <div id="pending-approvals" class="approval-list">
+        <p class="empty">ไม่มีรายการ</p>
+      </div>
+    </aside>
 
     <script src="/ui/js/app.js"></script>
   </body>

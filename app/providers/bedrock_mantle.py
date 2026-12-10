@@ -3,7 +3,7 @@
 This provider connects to a local Bedrock Mantle proxy that exposes
 multiple LLM models through an OpenAI-compatible /v1/chat/completions endpoint.
 """
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional
 import httpx
 
 from app.config import get_settings
@@ -183,6 +183,93 @@ class BedrockMantleProvider(BaseProvider):
             raw=raw,
         )
 
+    async def complete_stream(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]] = None,
+        model: Optional[str] = None,
+        temperature: float = 0.7,
+        max_tokens: int = 4096,
+        on_delta: Optional[Callable[[str], Awaitable[None]]] = None,
+        **kwargs,
+    ) -> ProviderResponse:
+        """Stream a completion, forwarding text deltas, then return the full response.
+
+        Tool-call fragments are accumulated across chunks so callers get the same
+        ProviderResponse shape as ``complete``.
+        """
+        extra = dict(kwargs)
+        if tools:
+            extra["tools"] = tools
+
+        content_parts: List[str] = []
+        calls: Dict[int, Dict[str, str]] = {}
+        finish_reason: Optional[str] = None
+        usage: Dict[str, Any] = {}
+
+        async for chunk in self.chat_stream(
+            messages=messages,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            **extra,
+        ):
+            if chunk.get("usage"):
+                usage = chunk["usage"]
+
+            for choice in chunk.get("choices") or []:
+                if choice.get("finish_reason"):
+                    finish_reason = choice["finish_reason"]
+
+                delta = choice.get("delta") or {}
+
+                text = delta.get("content")
+                if text:
+                    content_parts.append(text)
+                    if on_delta is not None:
+                        await on_delta(text)
+
+                for raw_call in delta.get("tool_calls") or []:
+                    index = int(raw_call.get("index", 0))
+                    slot = calls.setdefault(
+                        index, {"id": "", "name": "", "arguments": ""}
+                    )
+                    if raw_call.get("id"):
+                        slot["id"] = raw_call["id"]
+
+                    function = raw_call.get("function") or {}
+                    if function.get("name") and not slot["name"]:
+                        slot["name"] = function["name"]
+                    if function.get("arguments"):
+                        slot["arguments"] += function["arguments"]
+
+        parsed_calls = [
+            ToolCall.from_openai_tool_call(
+                {
+                    "id": slot["id"] or f"call_{index}",
+                    "function": {
+                        "name": slot["name"],
+                        "arguments": slot["arguments"],
+                    },
+                }
+            )
+            for index, slot in sorted(calls.items())
+            if slot["name"]
+        ]
+
+        content = "".join(content_parts) or None
+
+        return ProviderResponse(
+            message=ProviderMessage(
+                role="assistant",
+                content=content,
+                tool_calls=parsed_calls,
+            ),
+            model=model or self.default_model,
+            finish_reason=finish_reason,
+            usage=usage,
+        )
+
     async def chat_stream(
         self,
         messages: List[Dict[str, str]],
@@ -222,7 +309,7 @@ class BedrockMantleProvider(BaseProvider):
             "POST",
             endpoint,
             json=payload,
-            headers={"Content-Type": "application/json"},
+            headers=self._headers(),
         ) as response:
             response.raise_for_status()
             async for line in response.aiter_lines():

@@ -48,6 +48,53 @@ def test_agent_event_to_sse_format():
     assert payload["data"]["name"] == "calculator"
 
 
+class ScriptedTokenProvider(BaseProvider):
+    """Provider that emits text deltas like a streaming completion."""
+
+    default_model = "scripted-token-model"
+
+    async def complete(self, *args, **kwargs):
+        raise AssertionError("complete_stream should be used when events are enabled")
+
+    async def complete_stream(
+        self,
+        messages,
+        tools=None,
+        model=None,
+        temperature=0.7,
+        max_tokens=4096,
+        on_delta=None,
+        **kwargs,
+    ):
+        for piece in ["4", "2"]:
+            if on_delta is not None:
+                await on_delta(piece)
+        return ProviderResponse(
+            message=ProviderMessage(role="assistant", content="42"),
+            model=self.default_model,
+            usage={"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4},
+        )
+
+
+def test_agent_loop_streams_tokens_before_final_answer():
+    provider = ScriptedTokenProvider()
+    agent = AgentLoop(provider=provider, max_steps=2)
+
+    async def collect():
+        return [ev async for ev in agent.run_stream("answer quickly")]
+
+    events = asyncio.run(collect())
+    assert [e.event for e in events] == [
+        "run_started",
+        "step_started",
+        "token",
+        "token",
+        "final_answer",
+    ]
+    assert "".join(e.data["text"] for e in events if e.event == "token") == "42"
+    assert events[-1].data["answer"] == "42"
+
+
 def test_agent_loop_run_stream_emits_live_events():
     registry = create_default_registry()
     provider = ScriptedStreamProvider(
@@ -169,3 +216,102 @@ def test_fastapi_stream_endpoint_registered_and_streams(monkeypatch):
     assert "event: step_started" in body
     assert "event: final_answer" in body
     assert "Live OK" in body
+
+
+def test_complete_stream_forwards_tools_to_payload():
+    """Streaming must include tool definitions; otherwise models improvise text."""
+    from app.providers.bedrock_mantle import BedrockMantleProvider
+
+    provider = BedrockMantleProvider(base_url="http://example.invalid", default_model="m")
+    captured = {}
+
+    async def fake_stream(messages, model=None, temperature=0.7, max_tokens=4096, **kwargs):
+        captured.update(kwargs)
+        yield {
+            "choices": [{"delta": {"content": "hi"}, "finish_reason": "stop"}],
+            "usage": {"total_tokens": 3},
+        }
+
+    provider.chat_stream = fake_stream
+
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "calculator",
+                "description": "math",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        }
+    ]
+
+    async def run():
+        return await provider.complete_stream(
+            messages=[{"role": "user", "content": "2+2"}], tools=tools
+        )
+
+    result = asyncio.run(run())
+    assert captured["tools"] == tools
+    assert result.message.content == "hi"
+
+
+class InvalidJsonArgsProvider(BaseProvider):
+    """First step emits malformed tool arguments, second step answers."""
+
+    default_model = "scripted-invalid-args"
+
+    def __init__(self, responses: List[ProviderResponse]):
+        self._responses = list(responses)
+
+    async def complete(self, messages, tools=None, model=None, **kwargs):
+        return self._responses.pop(0)
+
+
+def test_invalid_json_tool_args_skip_approval_and_retry():
+    from app.providers.base import ProviderMessage
+    from app.security import RiskLevel, SecurityPolicy
+
+    broken = ProviderResponse(
+        message=ProviderMessage(
+            role="assistant",
+            content="",
+            tool_calls=[
+                ToolCall(
+                    id="call_1",
+                    name="write_file",
+                    arguments={"_raw_invalid_json": '{"path": "a.txt", "content": '},
+                )
+            ],
+        ),
+        model="scripted-invalid-args",
+        usage={"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+    )
+    healed = ProviderResponse(
+        message=ProviderMessage(role="assistant", content="done"),
+        model="scripted-invalid-args",
+        usage={"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+    )
+
+    provider = InvalidJsonArgsProvider([broken, healed])
+    agent = AgentLoop(
+        provider=provider,
+        max_steps=3,
+        tools=[{"type": "function", "function": {"name": "write_file", "parameters": {}}}],
+        tool_executor=_never_called,
+        security_policy=SecurityPolicy(),
+        tool_risk_lookup=lambda name: RiskLevel.WRITE,
+    )
+
+    result = asyncio.run(agent.run("write a file"))
+
+    assert result.stop_reason == "final_answer"
+    assert result.total_steps == 2
+    outputs = [r.output for step in result.steps for r in step.tool_results]
+    assert len(outputs) == 1
+    assert "not valid" in outputs[0]
+    tool_messages = [m for m in result.messages if m.get("role") == "tool"]
+    assert tool_messages and "not valid" in tool_messages[0]["content"]
+
+
+async def _never_called(tool_call):
+    raise AssertionError("tool_executor should not run for malformed JSON")

@@ -1,7 +1,7 @@
 """Builtin sandboxed file reading, writing, listing, and searching tools."""
 from pathlib import Path
 import re
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from app.security.policy import RiskLevel
@@ -128,6 +128,20 @@ class WriteFileArgs(BaseModel):
 class WriteFileTool(BaseTool):
     """Write a UTF-8 text file safely within a configured workspace root."""
 
+    @staticmethod
+    def _normalize_args(raw: Dict[str, Any]) -> Dict[str, Any]:
+        """Accept ``file_path`` as a friendly alias for ``path``."""
+        if (
+            isinstance(raw, dict)
+            and "path" not in raw
+            and isinstance(raw.get("file_path"), str)
+        ):
+            return {**raw, "path": raw["file_path"]}
+        return raw
+
+    async def invoke(self, raw_args: Dict[str, Any]) -> str:
+        return await super().invoke(self._normalize_args(raw_args))
+
     name = "write_file"
     description = (
         "Create or overwrite a text file inside the workspace. "
@@ -162,7 +176,8 @@ class WriteFileTool(BaseTool):
 
         if target.exists() and not overwrite:
             return (
-                f"Error: file '{path}' already exists and overwrite=False"
+                f"Error: file '{path}' already exists and overwrite=False. "
+                "Pass overwrite=true to replace it."
             )
 
         target.parent.mkdir(parents=True, exist_ok=True)

@@ -8,7 +8,7 @@ from app.core.types import AgentEvent, AgentEventType, AgentResult, AgentStep, T
 from app.memory.context import ContextManager
 from app.observability.retry import RetryPolicy, with_retry
 from app.observability.tracer import RunTrace, SQLiteTraceStore, StepTrace
-from app.providers.base import BaseProvider, ToolCall
+from app.providers.base import BaseProvider, ProviderResponse, ToolCall
 from app.security.policy import RiskLevel, SecurityPolicy
 
 ToolExecutor = Callable[[ToolCall], Awaitable[str]]
@@ -16,7 +16,9 @@ ToolRiskLookup = Callable[[str], RiskLevel]
 
 DEFAULT_SYSTEM_PROMPT = (
     "You are a helpful personal AI agent. "
-    "Use the available tools when needed, and give a clear final answer when done."
+    "Use the available tools when needed, and give a clear final answer when done. "
+    "For files, prefer the dedicated tools (write_file, read_file, list_dir, "
+    "search_text) over shell commands; only use run_command when no file tool fits."
 )
 
 
@@ -199,6 +201,61 @@ class AgentLoop:
             "total_tokens": total_tokens,
         }
 
+    async def _complete_step(
+        self,
+        messages: List[Dict[str, Any]],
+        model: Optional[str],
+        temperature: float,
+        max_tokens: int,
+        step_num: int,
+    ) -> "ProviderResponse":
+        """Call the provider, forwarding text tokens when live events are enabled."""
+        stream_method = getattr(self.provider, "complete_stream", None)
+        if self.on_event is None or stream_method is None:
+            return await with_retry(
+                lambda: self.provider.complete(
+                    messages=messages,
+                    tools=self.tools,
+                    model=model,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                ),
+                policy=self.retry_policy,
+            )
+
+        emitted = {"any": False}
+
+        async def _forward(text: str) -> None:
+            if not text:
+                return
+            emitted["any"] = True
+            await self._emit("token", step_number=step_num, text=text)
+
+        try:
+            return await stream_method(
+                messages=messages,
+                tools=self.tools,
+                model=model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                on_delta=_forward,
+            )
+        except Exception:
+            # A failed stream cannot be replayed without duplicating text.
+            # Fall back only when nothing reached the user yet.
+            if emitted["any"]:
+                raise
+            return await with_retry(
+                lambda: self.provider.complete(
+                    messages=messages,
+                    tools=self.tools,
+                    model=model,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                ),
+                policy=self.retry_policy,
+            )
+
     async def _run_steps(
         self,
         start_step: int,
@@ -225,15 +282,12 @@ class AgentLoop:
         for step_num in range(start_step, self.max_steps + 1):
             await self._emit("step_started", step_number=step_num)
             llm_start = time.perf_counter()
-            response = await with_retry(
-                lambda: self.provider.complete(
-                    messages=messages,
-                    tools=self.tools,
-                    model=model,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                ),
-                policy=self.retry_policy,
+            response = await self._complete_step(
+                messages=messages,
+                model=model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                step_num=step_num,
             )
             llm_latency_ms = (time.perf_counter() - llm_start) * 1000.0
 
@@ -284,6 +338,77 @@ class AgentLoop:
                     usage=usage,
                 )
                 return result
+
+            # Stop condition 1b: malformed tool arguments. Asking a human to
+            # approve broken JSON is meaningless, so return the parse error as
+            # an observation and let the model retry with valid arguments.
+            if any(
+                "_raw_invalid_json" in tc.arguments
+                for tc in assistant_msg.tool_calls
+            ):
+                records: List[ToolExecutionRecord] = []
+                for tc in assistant_msg.tool_calls:
+                    await self._emit(
+                        "tool_call",
+                        step_number=step_num,
+                        tool_call_id=tc.id,
+                        name=tc.name,
+                        arguments=tc.arguments,
+                    )
+                    raw = tc.arguments.get("_raw_invalid_json")
+                    if raw is None:
+                        output = (
+                            "Error: not executed because another tool call in "
+                            "this step had malformed JSON arguments."
+                        )
+                    else:
+                        output = (
+                            f"Error: arguments for '{tc.name}' were not valid "
+                            f"JSON: {str(raw)[:300]} - call the tool again with "
+                            "a complete JSON object."
+                        )
+                    record = ToolExecutionRecord(
+                        tool_call_id=tc.id,
+                        name=tc.name,
+                        output=output,
+                        is_error=True,
+                    )
+                    records.append(record)
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.id,
+                            "name": tc.name,
+                            "content": output,
+                        }
+                    )
+                    await self._emit(
+                        "tool_result",
+                        step_number=step_num,
+                        tool_call_id=tc.id,
+                        name=tc.name,
+                        output=output,
+                        is_error=True,
+                    )
+                steps.append(
+                    AgentStep(
+                        step_number=step_num,
+                        assistant_content=assistant_msg.content,
+                        tool_calls=assistant_msg.tool_calls,
+                        tool_results=records,
+                    )
+                )
+                step_traces.append(
+                    StepTrace(
+                        step_number=step_num,
+                        llm_latency_ms=llm_latency_ms,
+                        prompt_tokens=p_tok,
+                        completion_tokens=c_tok,
+                        total_tokens=t_tok,
+                        tool_calls=[tc.name for tc in assistant_msg.tool_calls],
+                    )
+                )
+                continue
 
             # Stop condition 2: Security Gate requires Human-in-the-Loop approval
             if self._requires_approval(assistant_msg.tool_calls):
