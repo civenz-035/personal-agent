@@ -1,0 +1,507 @@
+"""M1-M5 AgentLoop: bounded loop with tools, memory, HITL security gate, retries & streaming."""
+import asyncio
+import time
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional
+from uuid import uuid4
+
+from app.core.types import AgentEvent, AgentEventType, AgentResult, AgentStep, ToolExecutionRecord
+from app.memory.context import ContextManager
+from app.observability.retry import RetryPolicy, with_retry
+from app.observability.tracer import RunTrace, SQLiteTraceStore, StepTrace
+from app.providers.base import BaseProvider, ToolCall
+from app.security.policy import RiskLevel, SecurityPolicy
+
+ToolExecutor = Callable[[ToolCall], Awaitable[str]]
+ToolRiskLookup = Callable[[str], RiskLevel]
+
+DEFAULT_SYSTEM_PROMPT = (
+    "You are a helpful personal AI agent. "
+    "Use the available tools when needed, and give a clear final answer when done."
+)
+
+
+class AgentLoop:
+    """Bounded ReAct-style agent runtime loop with HITL security gate and observability."""
+
+    def __init__(
+        self,
+        provider: BaseProvider,
+        system_prompt: str = DEFAULT_SYSTEM_PROMPT,
+        max_steps: int = 5,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_executor: Optional[ToolExecutor] = None,
+        context_manager: Optional[ContextManager] = None,
+        security_policy: Optional[SecurityPolicy] = None,
+        tool_risk_lookup: Optional[ToolRiskLookup] = None,
+        retry_policy: Optional[RetryPolicy] = None,
+        trace_store: Optional[SQLiteTraceStore] = None,
+        session_id: Optional[str] = None,
+        on_event: Optional[Callable[[AgentEvent], Awaitable[None]]] = None,
+    ):
+        if max_steps < 1:
+            raise ValueError("max_steps must be >= 1")
+        self.provider = provider
+        self.system_prompt = system_prompt
+        self.max_steps = max_steps
+        self.tools = tools
+        self.tool_executor = tool_executor
+        self.context_manager = context_manager or ContextManager()
+        self.security_policy = security_policy
+        self.tool_risk_lookup = tool_risk_lookup
+        self.retry_policy = retry_policy or RetryPolicy()
+        self.trace_store = trace_store
+        self.session_id = session_id
+        self.on_event = on_event
+
+    async def _emit(
+        self,
+        event: AgentEventType,
+        step_number: int = 0,
+        **data: Any,
+    ) -> None:
+        if self.on_event is not None:
+            await self.on_event(
+                AgentEvent(event=event, step_number=step_number, data=data)
+            )
+
+    def _get_risk_level(self, tool_name: str) -> RiskLevel:
+        if self.tool_risk_lookup is None:
+            return RiskLevel.READ_ONLY
+        return self.tool_risk_lookup(tool_name)
+
+    async def _execute_tool(self, tool_call: ToolCall) -> ToolExecutionRecord:
+        """Run a single tool call safely, returning an error observation on failure."""
+        if self.security_policy is not None:
+            decision = self.security_policy.evaluate(
+                tool_call.name, self._get_risk_level(tool_call.name)
+            )
+            if decision == "deny":
+                return ToolExecutionRecord(
+                    tool_call_id=tool_call.id,
+                    name=tool_call.name,
+                    output=f"Error: tool '{tool_call.name}' is blocked by security policy.",
+                    is_error=True,
+                )
+
+        if self.tool_executor is None:
+            return ToolExecutionRecord(
+                tool_call_id=tool_call.id,
+                name=tool_call.name,
+                output=f"Error: no tool_executor configured to run '{tool_call.name}'.",
+                is_error=True,
+            )
+        try:
+            output = self.context_manager.cap_tool_output(
+                str(await self.tool_executor(tool_call))
+            )
+            return ToolExecutionRecord(
+                tool_call_id=tool_call.id,
+                name=tool_call.name,
+                output=output,
+                is_error=False,
+            )
+        except Exception as exc:
+            return ToolExecutionRecord(
+                tool_call_id=tool_call.id,
+                name=tool_call.name,
+                output=f"Error executing '{tool_call.name}': {exc}",
+                is_error=True,
+            )
+
+    def _requires_approval(self, tool_calls: List[ToolCall]) -> bool:
+        """Return True if any tool call in this batch requires HITL approval."""
+        if self.security_policy is None:
+            return False
+        for tc in tool_calls:
+            decision = self.security_policy.evaluate(
+                tc.name, self._get_risk_level(tc.name)
+            )
+            if decision == "require_approval":
+                return True
+        return False
+
+    async def _execute_tool_batch(
+        self,
+        step_num: int,
+        tool_calls: List[ToolCall],
+        messages: List[Dict[str, Any]],
+        assistant_content: Optional[str] = None,
+    ) -> AgentStep:
+        """Execute a batch of tool calls and append tool observations to messages."""
+        records: List[ToolExecutionRecord] = []
+        for tc in tool_calls:
+            await self._emit(
+                "tool_call",
+                step_number=step_num,
+                tool_call_id=tc.id,
+                name=tc.name,
+                arguments=tc.arguments,
+            )
+            record = await self._execute_tool(tc)
+            records.append(record)
+            await self._emit(
+                "tool_result",
+                step_number=step_num,
+                tool_call_id=tc.id,
+                name=tc.name,
+                output=record.output,
+                is_error=record.is_error,
+            )
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": tc.id,
+                    "name": tc.name,
+                    "content": record.output,
+                }
+            )
+        return AgentStep(
+            step_number=step_num,
+            assistant_content=assistant_content,
+            tool_calls=tool_calls,
+            tool_results=records,
+        )
+
+    def _finalize_trace(
+        self,
+        trace_id: str,
+        model: str,
+        stop_reason: str,
+        total_steps: int,
+        run_start: float,
+        step_traces: List[StepTrace],
+    ) -> Dict[str, int]:
+        """Aggregate usage, save RunTrace if trace_store is configured, and return usage."""
+        prompt_tokens = sum(s.prompt_tokens for s in step_traces)
+        completion_tokens = sum(s.completion_tokens for s in step_traces)
+        total_tokens = sum(s.total_tokens for s in step_traces)
+        total_latency_ms = (time.perf_counter() - run_start) * 1000.0
+
+        if self.trace_store is not None:
+            self.trace_store.save(
+                RunTrace(
+                    trace_id=trace_id,
+                    session_id=self.session_id,
+                    model=model,
+                    stop_reason=stop_reason,
+                    total_steps=total_steps,
+                    total_latency_ms=total_latency_ms,
+                    total_prompt_tokens=prompt_tokens,
+                    total_completion_tokens=completion_tokens,
+                    total_tokens=total_tokens,
+                    steps=step_traces,
+                )
+            )
+
+        return {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": total_tokens,
+        }
+
+    async def _run_steps(
+        self,
+        start_step: int,
+        messages: List[Dict[str, Any]],
+        steps: List[AgentStep],
+        model: Optional[str],
+        temperature: float,
+        max_tokens: int,
+    ) -> AgentResult:
+        """Shared step loop used by both run() and resume()."""
+        trace_id = uuid4().hex
+        run_start = time.perf_counter()
+        step_traces: List[StepTrace] = []
+        last_model = model or self.provider.default_model
+
+        await self._emit(
+            "run_started",
+            step_number=0,
+            trace_id=trace_id,
+            model=last_model,
+            max_steps=self.max_steps,
+        )
+
+        for step_num in range(start_step, self.max_steps + 1):
+            await self._emit("step_started", step_number=step_num)
+            llm_start = time.perf_counter()
+            response = await with_retry(
+                lambda: self.provider.complete(
+                    messages=messages,
+                    tools=self.tools,
+                    model=model,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                ),
+                policy=self.retry_policy,
+            )
+            llm_latency_ms = (time.perf_counter() - llm_start) * 1000.0
+
+            last_model = response.model
+            assistant_msg = response.message
+            messages.append(assistant_msg.to_openai_dict())
+
+            usage_raw = response.usage or {}
+            p_tok = int(usage_raw.get("prompt_tokens", 0) or 0)
+            c_tok = int(usage_raw.get("completion_tokens", 0) or 0)
+            t_tok = int(usage_raw.get("total_tokens", p_tok + c_tok) or 0)
+
+            # Stop condition 1: No tool calls -> LLM produced the final answer
+            if not assistant_msg.tool_calls:
+                steps.append(
+                    AgentStep(
+                        step_number=step_num,
+                        assistant_content=assistant_msg.content,
+                    )
+                )
+                step_traces.append(
+                    StepTrace(
+                        step_number=step_num,
+                        llm_latency_ms=llm_latency_ms,
+                        prompt_tokens=p_tok,
+                        completion_tokens=c_tok,
+                        total_tokens=t_tok,
+                    )
+                )
+                usage = self._finalize_trace(
+                    trace_id, last_model, "final_answer", step_num, run_start, step_traces
+                )
+                result = AgentResult(
+                    answer=assistant_msg.content or "",
+                    stop_reason="final_answer",
+                    total_steps=step_num,
+                    model=last_model,
+                    trace_id=trace_id,
+                    usage=usage,
+                    steps=steps,
+                    messages=messages,
+                )
+                await self._emit(
+                    "final_answer",
+                    step_number=step_num,
+                    answer=result.answer,
+                    trace_id=trace_id,
+                    usage=usage,
+                )
+                return result
+
+            # Stop condition 2: Security Gate requires Human-in-the-Loop approval
+            if self._requires_approval(assistant_msg.tool_calls):
+                step_traces.append(
+                    StepTrace(
+                        step_number=step_num,
+                        llm_latency_ms=llm_latency_ms,
+                        prompt_tokens=p_tok,
+                        completion_tokens=c_tok,
+                        total_tokens=t_tok,
+                        tool_calls=[tc.name for tc in assistant_msg.tool_calls],
+                    )
+                )
+                usage = self._finalize_trace(
+                    trace_id,
+                    last_model,
+                    "awaiting_approval",
+                    step_num,
+                    run_start,
+                    step_traces,
+                )
+                result = AgentResult(
+                    answer="Paused: awaiting human approval for pending tool call(s).",
+                    stop_reason="awaiting_approval",
+                    total_steps=step_num,
+                    model=last_model,
+                    trace_id=trace_id,
+                    usage=usage,
+                    pending_tool_calls=assistant_msg.tool_calls,
+                    steps=steps,
+                    messages=messages,
+                )
+                await self._emit(
+                    "awaiting_approval",
+                    step_number=step_num,
+                    trace_id=trace_id,
+                    pending_tool_calls=[
+                        tc.model_dump() for tc in assistant_msg.tool_calls
+                    ],
+                )
+                return result
+
+            # Act + Observe
+            tool_start = time.perf_counter()
+            step_record = await self._execute_tool_batch(
+                step_num=step_num,
+                tool_calls=assistant_msg.tool_calls,
+                messages=messages,
+                assistant_content=assistant_msg.content,
+            )
+            tool_latency_ms = (time.perf_counter() - tool_start) * 1000.0
+            steps.append(step_record)
+
+            step_traces.append(
+                StepTrace(
+                    step_number=step_num,
+                    llm_latency_ms=llm_latency_ms,
+                    prompt_tokens=p_tok,
+                    completion_tokens=c_tok,
+                    total_tokens=t_tok,
+                    tool_calls=[tc.name for tc in assistant_msg.tool_calls],
+                    tool_errors=sum(1 for r in step_record.tool_results if r.is_error),
+                    tool_latency_ms=tool_latency_ms,
+                )
+            )
+
+        # Stop condition 3: Bounded loop guard
+        usage = self._finalize_trace(
+            trace_id, last_model, "max_steps", self.max_steps, run_start, step_traces
+        )
+        result = AgentResult(
+            answer="Stopped: reached max_steps without a final answer.",
+            stop_reason="max_steps",
+            total_steps=self.max_steps,
+            model=last_model,
+            trace_id=trace_id,
+            usage=usage,
+            steps=steps,
+            messages=messages,
+        )
+        await self._emit(
+            "max_steps",
+            step_number=self.max_steps,
+            answer=result.answer,
+            trace_id=trace_id,
+            usage=usage,
+        )
+        return result
+
+    async def run_stream(
+        self,
+        user_input: str,
+        history: Optional[List[Dict[str, Any]]] = None,
+        model: Optional[str] = None,
+        temperature: float = 0.7,
+        max_tokens: int = 4096,
+    ) -> AsyncIterator[AgentEvent]:
+        """Run the agent loop while yielding live AgentEvents as they occur."""
+        queue: asyncio.Queue = asyncio.Queue()
+        previous_handler = self.on_event
+
+        async def _enqueue(ev: AgentEvent) -> None:
+            await queue.put(ev)
+            if previous_handler is not None:
+                await previous_handler(ev)
+
+        self.on_event = _enqueue
+
+        async def _worker() -> AgentResult:
+            try:
+                return await self.run(
+                    user_input=user_input,
+                    history=history,
+                    model=model,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                )
+            except Exception as exc:
+                await queue.put(
+                    AgentEvent(event="error", step_number=0, data={"detail": str(exc)})
+                )
+                raise
+            finally:
+                await queue.put(None)
+
+        task = asyncio.create_task(_worker())
+        try:
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                yield item
+            await task
+        finally:
+            self.on_event = previous_handler
+
+    async def run(
+        self,
+        user_input: str,
+        history: Optional[List[Dict[str, Any]]] = None,
+        model: Optional[str] = None,
+        temperature: float = 0.7,
+        max_tokens: int = 4096,
+    ) -> AgentResult:
+        """Execute the agent loop until final answer, approval pause, or max_steps."""
+        messages: List[Dict[str, Any]] = [
+            {"role": "system", "content": self.system_prompt}
+        ]
+        if history:
+            messages.extend(history)
+        messages.append({"role": "user", "content": user_input})
+
+        return await self._run_steps(
+            start_step=1,
+            messages=messages,
+            steps=[],
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+
+    async def resume(
+        self,
+        messages: List[Dict[str, Any]],
+        pending_tool_calls: List[ToolCall],
+        steps: List[AgentStep],
+        current_step: int,
+        approved: bool,
+        reason: Optional[str] = None,
+        model: Optional[str] = None,
+        temperature: float = 0.7,
+        max_tokens: int = 4096,
+    ) -> AgentResult:
+        """Resume a paused AgentLoop after human approval or rejection."""
+        working_messages = [dict(m) for m in messages]
+        working_steps = list(steps)
+
+        if approved:
+            step_record = await self._execute_tool_batch(
+                step_num=current_step,
+                tool_calls=pending_tool_calls,
+                messages=working_messages,
+            )
+        else:
+            rejection_text = (
+                f"Action rejected by user: {reason or 'User denied permission.'}"
+            )
+            records: List[ToolExecutionRecord] = []
+            for tc in pending_tool_calls:
+                records.append(
+                    ToolExecutionRecord(
+                        tool_call_id=tc.id,
+                        name=tc.name,
+                        output=rejection_text,
+                        is_error=True,
+                    )
+                )
+                working_messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc.id,
+                        "name": tc.name,
+                        "content": rejection_text,
+                    }
+                )
+            step_record = AgentStep(
+                step_number=current_step,
+                tool_calls=pending_tool_calls,
+                tool_results=records,
+            )
+
+        working_steps.append(step_record)
+
+        return await self._run_steps(
+            start_step=current_step + 1,
+            messages=working_messages,
+            steps=working_steps,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )

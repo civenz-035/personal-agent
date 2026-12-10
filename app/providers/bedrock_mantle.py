@@ -7,8 +7,15 @@ import os
 from typing import Any, AsyncIterator, Dict, List, Optional
 import httpx
 
+from app.providers.base import (
+    BaseProvider,
+    ProviderMessage,
+    ProviderResponse,
+    ToolCall,
+)
 
-class BedrockMantleProvider:
+
+class BedrockMantleProvider(BaseProvider):
     """Async client for Bedrock Mantle Proxy (OpenAI-compatible)."""
 
     def __init__(
@@ -127,6 +134,48 @@ class BedrockMantleProvider:
         )
         response.raise_for_status()
         return response.json()
+
+    async def complete(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]] = None,
+        model: Optional[str] = None,
+        temperature: float = 0.7,
+        max_tokens: int = 4096,
+        **kwargs,
+    ) -> ProviderResponse:
+        """Send a completion request and normalize the response (including tool_calls)."""
+        extra = dict(kwargs)
+        if tools:
+            extra["tools"] = tools
+
+        raw = await self.chat(
+            messages=messages,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            stream=False,
+            **extra,
+        )
+
+        choice = raw["choices"][0]
+        raw_msg = choice.get("message", {})
+        raw_tool_calls = raw_msg.get("tool_calls") or []
+        parsed_calls = [
+            ToolCall.from_openai_tool_call(tc) for tc in raw_tool_calls
+        ]
+
+        return ProviderResponse(
+            message=ProviderMessage(
+                role=raw_msg.get("role", "assistant"),
+                content=raw_msg.get("content"),
+                tool_calls=parsed_calls,
+            ),
+            model=raw.get("model", model or self.default_model),
+            finish_reason=choice.get("finish_reason"),
+            usage=raw.get("usage") or {},
+            raw=raw,
+        )
 
     async def chat_stream(
         self,

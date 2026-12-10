@@ -1,0 +1,422 @@
+"""Agent routes - M1/M2/M3/M4 AgentLoop, Tools, Memory, and HITL Approval endpoints."""
+import asyncio
+from typing import Any, Dict, List, Optional
+from uuid import uuid4
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from app.core.agent import AgentLoop, DEFAULT_SYSTEM_PROMPT
+from app.core.types import AgentEvent, AgentStep
+from app.memory import ContextManager, SQLiteSessionStore
+from app.mesh import DelegateTaskTool, create_default_mesh
+from app.observability import RetryPolicy, SQLiteTraceStore
+from app.providers.base import ToolCall
+from app.providers.bedrock_mantle import BedrockMantleProvider
+from app.security import (
+    PendingApproval,
+    RiskLevel,
+    SQLiteApprovalStore,
+    SecurityPolicy,
+)
+from app.tools import ToolRegistry, create_default_registry
+
+router = APIRouter()
+
+
+class AgentRunRequest(BaseModel):
+    prompt: str
+    session_id: Optional[str] = None
+    system_prompt: str = DEFAULT_SYSTEM_PROMPT
+    model: Optional[str] = None
+    max_steps: int = Field(default=5, ge=1, le=20)
+    max_history_tokens: int = Field(default=6000, ge=256, le=100000)
+    temperature: float = 0.7
+    max_tokens: int = 4096
+    enabled_tools: Optional[List[str]] = None
+    enable_mesh: bool = False
+
+
+class AgentRunResponse(BaseModel):
+    answer: str
+    stop_reason: str
+    total_steps: int
+    model: str
+    session_id: Optional[str] = None
+    run_id: Optional[str] = None
+    trace_id: Optional[str] = None
+    usage: Dict[str, int] = Field(default_factory=dict)
+    pending_tool_calls: List[ToolCall] = Field(default_factory=list)
+    steps: List[AgentStep]
+
+
+class ApprovalDecisionRequest(BaseModel):
+    approved: bool
+    reason: Optional[str] = None
+
+
+def _build_risk_lookup(registry: ToolRegistry):
+    def lookup(tool_name: str) -> RiskLevel:
+        tool = registry.get(tool_name)
+        return tool.risk_level if tool is not None else RiskLevel.READ_ONLY
+
+    return lookup
+
+
+def _prepare_tool_schemas(
+    registry: ToolRegistry,
+    request: AgentRunRequest,
+    provider: BedrockMantleProvider,
+    trace_store: SQLiteTraceStore,
+) -> Optional[List[Dict[str, Any]]]:
+    if request.enable_mesh:
+        registry.register(
+            DelegateTaskTool(
+                provider=provider,
+                tool_registry=registry,
+                mesh_registry=create_default_mesh(),
+                trace_store=trace_store,
+            )
+        )
+    return registry.to_openai_tools(allowed_names=request.enabled_tools) or None
+
+
+@router.get("/agent/tools")
+async def list_agent_tools() -> Dict[str, Any]:
+    """List available builtin tools and their OpenAI schemas."""
+    registry = create_default_registry()
+    return {
+        "tools": registry.list_tools(),
+        "schemas": registry.to_openai_tools(),
+    }
+
+
+@router.get("/agent/mesh")
+async def list_mesh_specialists() -> Dict[str, Any]:
+    """List available specialist subagent profiles in the default mesh."""
+    mesh = create_default_mesh()
+    return {
+        "specialists": [p.model_dump() for p in mesh.list_profiles()],
+    }
+
+
+@router.get("/agent/sessions")
+async def list_sessions() -> Dict[str, Any]:
+    """List persisted conversation sessions."""
+    store = SQLiteSessionStore()
+    return {"sessions": store.list_sessions()}
+
+
+@router.get("/agent/sessions/{session_id}")
+async def get_session_history(session_id: str) -> Dict[str, Any]:
+    """Retrieve message history for a specific session_id."""
+    store = SQLiteSessionStore()
+    return {
+        "session_id": session_id,
+        "messages": store.get_history(session_id),
+    }
+
+
+@router.delete("/agent/sessions/{session_id}")
+async def delete_session(session_id: str) -> Dict[str, Any]:
+    """Delete a persisted session and its messages."""
+    store = SQLiteSessionStore()
+    deleted = store.clear_session(session_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
+    return {"deleted": True, "session_id": session_id}
+
+
+@router.get("/agent/approvals")
+async def list_pending_approvals() -> Dict[str, Any]:
+    """List all paused agent runs awaiting human approval."""
+    approval_store = SQLiteApprovalStore()
+    return {"approvals": approval_store.list_pending()}
+
+
+@router.get("/agent/traces")
+async def list_traces(limit: int = 20) -> Dict[str, Any]:
+    """List recent agent run traces."""
+    trace_store = SQLiteTraceStore()
+    return {"traces": trace_store.list_recent(limit=limit)}
+
+
+@router.get("/agent/traces/{trace_id}")
+async def get_trace(trace_id: str) -> Dict[str, Any]:
+    """Inspect a full step-by-step run trace by trace_id."""
+    trace_store = SQLiteTraceStore()
+    trace = trace_store.get(trace_id)
+    if trace is None:
+        raise HTTPException(status_code=404, detail=f"Trace '{trace_id}' not found")
+    return trace.model_dump()
+
+
+@router.post("/agent/approvals/{run_id}", response_model=AgentRunResponse)
+async def resolve_approval(run_id: str, decision: ApprovalDecisionRequest):
+    """Approve or reject a paused agent run and resume execution."""
+    approval_store = SQLiteApprovalStore()
+    pending = approval_store.get(run_id)
+    if pending is None:
+        raise HTTPException(
+            status_code=404, detail=f"Pending approval '{run_id}' not found"
+        )
+
+    registry = create_default_registry()
+    tool_schemas = registry.to_openai_tools()
+    context_mgr = ContextManager()
+    trace_store = SQLiteTraceStore()
+
+    try:
+        async with BedrockMantleProvider() as provider:
+            agent = AgentLoop(
+                provider=provider,
+                system_prompt=pending.system_prompt,
+                max_steps=pending.max_steps,
+                tools=tool_schemas or None,
+                tool_executor=registry.execute,
+                context_manager=context_mgr,
+                security_policy=SecurityPolicy(),
+                tool_risk_lookup=_build_risk_lookup(registry),
+                retry_policy=RetryPolicy(),
+                trace_store=trace_store,
+                session_id=pending.session_id,
+            )
+            result = await agent.resume(
+                messages=pending.messages,
+                pending_tool_calls=pending.pending_tool_calls,
+                steps=pending.steps,
+                current_step=pending.current_step,
+                approved=decision.approved,
+                reason=decision.reason,
+                model=pending.model,
+            )
+
+            if result.stop_reason == "awaiting_approval":
+                approval_store.save(
+                    PendingApproval(
+                        run_id=run_id,
+                        session_id=pending.session_id,
+                        system_prompt=pending.system_prompt,
+                        model=result.model,
+                        max_steps=pending.max_steps,
+                        current_step=result.total_steps,
+                        history_offset=pending.history_offset,
+                        messages=result.messages,
+                        pending_tool_calls=result.pending_tool_calls,
+                        steps=result.steps,
+                    )
+                )
+                return AgentRunResponse(
+                    answer=result.answer,
+                    stop_reason=result.stop_reason,
+                    total_steps=result.total_steps,
+                    model=result.model,
+                    session_id=pending.session_id,
+                    run_id=run_id,
+                    trace_id=result.trace_id,
+                    usage=result.usage,
+                    pending_tool_calls=result.pending_tool_calls,
+                    steps=result.steps,
+                )
+
+            approval_store.delete(run_id)
+            if pending.session_id:
+                session_store = SQLiteSessionStore()
+                new_messages = result.messages[1 + pending.history_offset :]
+                session_store.append_messages(pending.session_id, new_messages)
+
+            return AgentRunResponse(
+                answer=result.answer,
+                stop_reason=result.stop_reason,
+                total_steps=result.total_steps,
+                model=result.model,
+                session_id=pending.session_id,
+                run_id=run_id,
+                trace_id=result.trace_id,
+                usage=result.usage,
+                steps=result.steps,
+            )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.post("/agent/run", response_model=AgentRunResponse)
+async def run_agent(request: AgentRunRequest):
+    """Run a bounded AgentLoop with tools, memory, and HITL security gate."""
+    registry = create_default_registry()
+    tool_schemas = registry.to_openai_tools(allowed_names=request.enabled_tools)
+    context_mgr = ContextManager(max_history_tokens=request.max_history_tokens)
+    session_store = SQLiteSessionStore() if request.session_id else None
+    trace_store = SQLiteTraceStore()
+
+    trimmed_history: List[Dict[str, Any]] = []
+    if session_store and request.session_id:
+        raw_history = session_store.get_history(request.session_id)
+        trimmed_history = context_mgr.trim_history(raw_history)
+
+    try:
+        async with BedrockMantleProvider() as provider:
+            tool_schemas = _prepare_tool_schemas(
+                registry, request, provider, trace_store
+            )
+            agent = AgentLoop(
+                provider=provider,
+                system_prompt=request.system_prompt,
+                max_steps=request.max_steps,
+                tools=tool_schemas,
+                tool_executor=registry.execute,
+                context_manager=context_mgr,
+                security_policy=SecurityPolicy(),
+                tool_risk_lookup=_build_risk_lookup(registry),
+                retry_policy=RetryPolicy(),
+                trace_store=trace_store,
+                session_id=request.session_id,
+            )
+            result = await agent.run(
+                user_input=request.prompt,
+                history=trimmed_history or None,
+                model=request.model,
+                temperature=request.temperature,
+                max_tokens=request.max_tokens,
+            )
+
+            if result.stop_reason == "awaiting_approval":
+                run_id = uuid4().hex
+                approval_store = SQLiteApprovalStore()
+                approval_store.save(
+                    PendingApproval(
+                        run_id=run_id,
+                        session_id=request.session_id,
+                        system_prompt=request.system_prompt,
+                        model=result.model,
+                        max_steps=request.max_steps,
+                        current_step=result.total_steps,
+                        history_offset=len(trimmed_history),
+                        messages=result.messages,
+                        pending_tool_calls=result.pending_tool_calls,
+                        steps=result.steps,
+                    )
+                )
+                return AgentRunResponse(
+                    answer=result.answer,
+                    stop_reason=result.stop_reason,
+                    total_steps=result.total_steps,
+                    model=result.model,
+                    session_id=request.session_id,
+                    run_id=run_id,
+                    trace_id=result.trace_id,
+                    usage=result.usage,
+                    pending_tool_calls=result.pending_tool_calls,
+                    steps=result.steps,
+                )
+
+            if session_store and request.session_id:
+                new_messages = result.messages[1 + len(trimmed_history) :]
+                session_store.append_messages(request.session_id, new_messages)
+
+            return AgentRunResponse(
+                answer=result.answer,
+                stop_reason=result.stop_reason,
+                total_steps=result.total_steps,
+                model=request.model,
+                session_id=request.session_id,
+                trace_id=result.trace_id,
+                usage=result.usage,
+                steps=result.steps,
+            )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.post("/agent/run/stream")
+async def run_agent_stream(request: AgentRunRequest):
+    """Stream live AgentLoop events (SSE) for real-time monitoring."""
+    registry = create_default_registry()
+    tool_schemas = registry.to_openai_tools(allowed_names=request.enabled_tools)
+    context_mgr = ContextManager(max_history_tokens=request.max_history_tokens)
+    session_store = SQLiteSessionStore() if request.session_id else None
+    trace_store = SQLiteTraceStore()
+
+    trimmed_history: List[Dict[str, Any]] = []
+    if session_store and request.session_id:
+        raw_history = session_store.get_history(request.session_id)
+        trimmed_history = context_mgr.trim_history(raw_history)
+
+    async def event_generator():
+        queue: asyncio.Queue = asyncio.Queue()
+
+        async def _on_event(ev: AgentEvent) -> None:
+            await queue.put(ev)
+
+        async with BedrockMantleProvider() as provider:
+            stream_tool_schemas = _prepare_tool_schemas(
+                registry, request, provider, trace_store
+            )
+            agent = AgentLoop(
+                provider=provider,
+                system_prompt=request.system_prompt,
+                max_steps=request.max_steps,
+                tools=stream_tool_schemas,
+                tool_executor=registry.execute,
+                context_manager=context_mgr,
+                security_policy=SecurityPolicy(),
+                tool_risk_lookup=_build_risk_lookup(registry),
+                retry_policy=RetryPolicy(),
+                trace_store=trace_store,
+                session_id=request.session_id,
+                on_event=_on_event,
+            )
+
+            async def _runner():
+                try:
+                    return await agent.run(
+                        user_input=request.prompt,
+                        history=trimmed_history or None,
+                        model=request.model,
+                        temperature=request.temperature,
+                        max_tokens=request.max_tokens,
+                    )
+                except Exception as exc:
+                    await queue.put(
+                        AgentEvent(
+                            event="error", step_number=0, data={"detail": str(exc)}
+                        )
+                    )
+                    return None
+                finally:
+                    await queue.put(None)
+
+            task = asyncio.create_task(_runner())
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                yield item.to_sse()
+
+            result = await task
+            if result is not None:
+                if result.stop_reason == "awaiting_approval":
+                    run_id = uuid4().hex
+                    SQLiteApprovalStore().save(
+                        PendingApproval(
+                            run_id=run_id,
+                            session_id=request.session_id,
+                            system_prompt=request.system_prompt,
+                            model=result.model,
+                            max_steps=request.max_steps,
+                            current_step=result.total_steps,
+                            history_offset=len(trimmed_history),
+                            messages=result.messages,
+                            pending_tool_calls=result.pending_tool_calls,
+                            steps=result.steps,
+                        )
+                    )
+                elif session_store and request.session_id:
+                    new_messages = result.messages[1 + len(trimmed_history) :]
+                    session_store.append_messages(request.session_id, new_messages)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

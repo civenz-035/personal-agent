@@ -1,5 +1,5 @@
 from fastapi import FastAPI
-from app.api.routes import health, chat
+from app.api.routes import agent, chat, health
 
 app = FastAPI(
     title="Personal Agent Runtime",
@@ -9,3 +9,4 @@ app = FastAPI(
 
 app.include_router(health.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")
+app.include_router(agent.router, prefix="/api")
