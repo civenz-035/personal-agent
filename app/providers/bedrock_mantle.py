@@ -3,10 +3,10 @@
 This provider connects to a local Bedrock Mantle proxy that exposes
 multiple LLM models through an OpenAI-compatible /v1/chat/completions endpoint.
 """
-import os
 from typing import Any, AsyncIterator, Dict, List, Optional
 import httpx
 
+from app.config import get_settings
 from app.providers.base import (
     BaseProvider,
     ProviderMessage,
@@ -22,21 +22,27 @@ class BedrockMantleProvider(BaseProvider):
         self,
         base_url: Optional[str] = None,
         default_model: Optional[str] = None,
-        timeout: float = 300.0,
+        timeout: Optional[float] = None,
     ):
         """Initialize the provider.
 
         Args:
-            base_url: Proxy URL (default: from BEDROCK_PROXY_URL env or http://100.119.5.0:4098)
-            default_model: Default model to use (default: from MODEL_NAME env or deepseek.v3.1)
-            timeout: Request timeout in seconds
+            base_url: Optional override for the configured model proxy URL.
+            default_model: Optional override for the configured model name.
+            timeout: Optional override for the configured request timeout.
         """
-        self.base_url = base_url or os.getenv(
-            "BEDROCK_PROXY_URL", "http://100.119.5.0:4098"
-        )
-        self.default_model = default_model or os.getenv("MODEL_NAME", "deepseek.v3.1")
-        self.timeout = timeout
+        settings = get_settings()
+        self.base_url = (base_url or settings.model_base_url).rstrip("/")
+        self.default_model = default_model or settings.model_name
+        self.timeout = timeout if timeout is not None else settings.model_timeout_sec
+        self.api_key = settings.model_api_key
         self._client: Optional[httpx.AsyncClient] = None
+
+    def _headers(self) -> Dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
 
     async def __aenter__(self) -> "BedrockMantleProvider":
         """Create async client on context entry."""
@@ -62,7 +68,7 @@ class BedrockMantleProvider(BaseProvider):
             Health check response with status, region, profile info
         """
         client = self._get_client()
-        response = await client.get(f"{self.base_url}/health")
+        response = await client.get(f"{self.base_url}/health", headers=self._headers())
         response.raise_for_status()
         return response.json()
 
@@ -130,7 +136,7 @@ class BedrockMantleProvider(BaseProvider):
         response = await client.post(
             endpoint,
             json=payload,
-            headers={"Content-Type": "application/json"},
+            headers=self._headers(),
         )
         response.raise_for_status()
         return response.json()

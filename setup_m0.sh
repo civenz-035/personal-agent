@@ -90,14 +90,20 @@ app.include_router(health.router, prefix="/api")
 EOF
 
 cat <<'EOF' > .env.example
-APP_NAME=Personal Agent Runtime
+APP_NAME="Personal Agent Runtime"
 APP_ENV=development
 APP_HOST=127.0.0.1
 APP_PORT=8000
 
-MODEL_BASE_URL=
+MODEL_BASE_URL=http://100.119.5.0:4098
 MODEL_API_KEY=
-MODEL_NAME=
+MODEL_NAME=deepseek.v3.1
+MODEL_TIMEOUT_SEC=300
+
+WORKSPACE_ROOT=.
+SESSIONS_DB_PATH=data/sessions.db
+APPROVALS_DB_PATH=data/approvals.db
+TRACES_DB_PATH=data/traces.db
 EOF
 
 if [ ! -f ".env" ]; then
@@ -117,6 +123,7 @@ data/*
 .coverage
 EOF
 
+if [ ! -f README.md ]; then
 cat <<'EOF' > README.md
 # Personal Agent Runtime (PAR) v0.1
 
@@ -131,6 +138,7 @@ Health check:
 
     curl http://127.0.0.1:8000/api/health
 EOF
+fi
 
 echo "=== [PAR v0.1] 5. Installing Python Dependencies ==="
 pip install --upgrade pip

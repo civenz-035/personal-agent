@@ -63,6 +63,21 @@ def _build_risk_lookup(registry: ToolRegistry):
     return lookup
 
 
+def _resolve_allowed_tools(
+    registry: ToolRegistry, requested: Optional[List[str]]
+) -> List[str]:
+    available = registry.list_tools()
+    if requested is None:
+        return available
+    unknown = sorted(set(requested) - set(available))
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown enabled_tools: {', '.join(unknown)}",
+        )
+    return list(dict.fromkeys(requested))
+
+
 def _prepare_tool_schemas(
     registry: ToolRegistry,
     request: AgentRunRequest,
@@ -78,7 +93,8 @@ def _prepare_tool_schemas(
                 trace_store=trace_store,
             )
         )
-    return registry.to_openai_tools(allowed_names=request.enabled_tools) or None
+    allowed = _resolve_allowed_tools(registry, request.enabled_tools)
+    return registry.to_openai_tools(allowed_names=allowed) or None
 
 
 @router.get("/agent/tools")
@@ -162,18 +178,34 @@ async def resolve_approval(run_id: str, decision: ApprovalDecisionRequest):
         )
 
     registry = create_default_registry()
-    tool_schemas = registry.to_openai_tools()
     context_mgr = ContextManager()
     trace_store = SQLiteTraceStore()
 
     try:
         async with BedrockMantleProvider() as provider:
+            if pending.enable_mesh:
+                registry.register(
+                    DelegateTaskTool(
+                        provider=provider,
+                        tool_registry=registry,
+                        mesh_registry=create_default_mesh(),
+                        trace_store=trace_store,
+                    )
+                )
+            allowed_tool_names = (
+                pending.allowed_tools
+                if pending.allowed_tools is not None
+                else registry.list_tools()
+            )
+            tool_schemas = registry.to_openai_tools(allowed_names=allowed_tool_names)
             agent = AgentLoop(
                 provider=provider,
                 system_prompt=pending.system_prompt,
                 max_steps=pending.max_steps,
                 tools=tool_schemas or None,
-                tool_executor=registry.execute,
+                tool_executor=lambda call: registry.execute(
+                    call, allowed_names=allowed_tool_names
+                ),
                 context_manager=context_mgr,
                 security_policy=SecurityPolicy(),
                 tool_risk_lookup=_build_risk_lookup(registry),
@@ -201,6 +233,8 @@ async def resolve_approval(run_id: str, decision: ApprovalDecisionRequest):
                         max_steps=pending.max_steps,
                         current_step=result.total_steps,
                         history_offset=pending.history_offset,
+                        allowed_tools=allowed_tool_names,
+                        enable_mesh=pending.enable_mesh,
                         messages=result.messages,
                         pending_tool_calls=result.pending_tool_calls,
                         steps=result.steps,
@@ -244,7 +278,6 @@ async def resolve_approval(run_id: str, decision: ApprovalDecisionRequest):
 async def run_agent(request: AgentRunRequest):
     """Run a bounded AgentLoop with tools, memory, and HITL security gate."""
     registry = create_default_registry()
-    tool_schemas = registry.to_openai_tools(allowed_names=request.enabled_tools)
     context_mgr = ContextManager(max_history_tokens=request.max_history_tokens)
     session_store = SQLiteSessionStore() if request.session_id else None
     trace_store = SQLiteTraceStore()
@@ -259,12 +292,17 @@ async def run_agent(request: AgentRunRequest):
             tool_schemas = _prepare_tool_schemas(
                 registry, request, provider, trace_store
             )
+            allowed_tool_names = _resolve_allowed_tools(
+                registry, request.enabled_tools
+            )
             agent = AgentLoop(
                 provider=provider,
                 system_prompt=request.system_prompt,
                 max_steps=request.max_steps,
                 tools=tool_schemas,
-                tool_executor=registry.execute,
+                tool_executor=lambda call: registry.execute(
+                    call, allowed_names=allowed_tool_names
+                ),
                 context_manager=context_mgr,
                 security_policy=SecurityPolicy(),
                 tool_risk_lookup=_build_risk_lookup(registry),
@@ -292,6 +330,8 @@ async def run_agent(request: AgentRunRequest):
                         max_steps=request.max_steps,
                         current_step=result.total_steps,
                         history_offset=len(trimmed_history),
+                        allowed_tools=allowed_tool_names,
+                        enable_mesh=request.enable_mesh,
                         messages=result.messages,
                         pending_tool_calls=result.pending_tool_calls,
                         steps=result.steps,
@@ -324,6 +364,8 @@ async def run_agent(request: AgentRunRequest):
                 usage=result.usage,
                 steps=result.steps,
             )
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
@@ -332,7 +374,6 @@ async def run_agent(request: AgentRunRequest):
 async def run_agent_stream(request: AgentRunRequest):
     """Stream live AgentLoop events (SSE) for real-time monitoring."""
     registry = create_default_registry()
-    tool_schemas = registry.to_openai_tools(allowed_names=request.enabled_tools)
     context_mgr = ContextManager(max_history_tokens=request.max_history_tokens)
     session_store = SQLiteSessionStore() if request.session_id else None
     trace_store = SQLiteTraceStore()
@@ -352,12 +393,17 @@ async def run_agent_stream(request: AgentRunRequest):
             stream_tool_schemas = _prepare_tool_schemas(
                 registry, request, provider, trace_store
             )
+            allowed_tool_names = _resolve_allowed_tools(
+                registry, request.enabled_tools
+            )
             agent = AgentLoop(
                 provider=provider,
                 system_prompt=request.system_prompt,
                 max_steps=request.max_steps,
                 tools=stream_tool_schemas,
-                tool_executor=registry.execute,
+                tool_executor=lambda call: registry.execute(
+                    call, allowed_names=allowed_tool_names
+                ),
                 context_manager=context_mgr,
                 security_policy=SecurityPolicy(),
                 tool_risk_lookup=_build_risk_lookup(registry),
@@ -406,6 +452,8 @@ async def run_agent_stream(request: AgentRunRequest):
                             max_steps=request.max_steps,
                             current_step=result.total_steps,
                             history_offset=len(trimmed_history),
+                            allowed_tools=allowed_tool_names,
+                            enable_mesh=request.enable_mesh,
                             messages=result.messages,
                             pending_tool_calls=result.pending_tool_calls,
                             steps=result.steps,

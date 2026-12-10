@@ -79,7 +79,9 @@ class DelegateTaskTool(BaseTool):
             system_prompt=profile.system_prompt,
             max_steps=profile.max_steps,
             tools=sub_tool_schemas or None,
-            tool_executor=self.tool_registry.execute,
+            tool_executor=lambda call: self.tool_registry.execute(
+                call, allowed_names=profile.allowed_tools
+            ),
             security_policy=SecurityPolicy(),
             tool_risk_lookup=_risk_lookup,
             retry_policy=RetryPolicy(),

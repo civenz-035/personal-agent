@@ -4,15 +4,13 @@ import json
 from pathlib import Path
 import sqlite3
 from typing import Any, Dict, List, Optional
-
-DEFAULT_DB_PATH = Path("data/sessions.db")
-
+from app.config import get_settings
 
 class SQLiteSessionStore:
     """Persist and retrieve OpenAI-compatible conversation history per session_id."""
 
     def __init__(self, db_path: Optional[Path] = None) -> None:
-        self.db_path = Path(db_path) if db_path else DEFAULT_DB_PATH
+        self.db_path = Path(db_path) if db_path else get_settings().sessions_db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
 

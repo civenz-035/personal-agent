@@ -119,6 +119,17 @@ def test_registry_handles_unknown_tool_and_validation_errors():
     assert "invalid JSON arguments" in bad_json
 
 
+def test_registry_enforces_per_run_tool_allowlist():
+    registry = create_default_registry()
+    result = asyncio.run(
+        registry.execute(
+            ToolCall(id="hidden", name="run_command", arguments={"command": "whoami"}),
+            allowed_names=["calculator"],
+        )
+    )
+    assert "not enabled for this run" in result
+
+
 def test_agent_loop_with_tool_registry_end_to_end():
     registry = create_default_registry()
     provider = ScriptedToolProvider(

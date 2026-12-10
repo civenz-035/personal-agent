@@ -6,8 +6,8 @@ from pathlib import Path
 import sqlite3
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
+from app.config import get_settings
 
-DEFAULT_TRACES_DB = Path("data/traces.db")
 logger = logging.getLogger("personal_agent.observability")
 
 
@@ -47,7 +47,7 @@ class SQLiteTraceStore:
     """Persist structured RunTrace records in SQLite for post-run inspection."""
 
     def __init__(self, db_path: Optional[Path] = None) -> None:
-        self.db_path = Path(db_path) if db_path else DEFAULT_TRACES_DB
+        self.db_path = Path(db_path) if db_path else get_settings().traces_db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
 

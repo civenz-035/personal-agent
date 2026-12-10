@@ -41,8 +41,12 @@ class ToolRegistry:
             ]
         return [tool.to_openai_schema() for tool in tools]
 
-    async def execute(self, tool_call: ToolCall) -> str:
-        """Dispatch a ToolCall to the matching tool, returning string output."""
+    async def execute(
+        self, tool_call: ToolCall, allowed_names: Optional[List[str]] = None
+    ) -> str:
+        """Dispatch a ToolCall, optionally enforcing a per-run allowlist."""
+        if allowed_names is not None and tool_call.name not in allowed_names:
+            return f"Error: tool '{tool_call.name}' is not enabled for this run."
         tool = self.get(tool_call.name)
         if tool is None:
             available = ", ".join(self.list_tools()) or "(none)"
