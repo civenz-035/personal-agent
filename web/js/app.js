@@ -686,10 +686,11 @@
     const bubble = createAgentBubble();
     setBusy(true);
 
-    const selectedModel = $("#model-select") ? $("#model-select").value : "";
+    const selectedModel = window.PARComposer.getModel();
     const payload = {
       prompt,
       session_id: state.sessionId,
+      workspace_context: window.PARComposer.getWorkspaceContext(),
       model: selectedModel || undefined,
       max_steps: Number($("#max-steps").value) || 5,
       temperature: 0.7,
@@ -697,6 +698,7 @@
       enable_mesh: $("#enable-mesh").checked,
       enabled_tools: checkedToolNames(),
     };
+    window.PARComposer.clearAttachments();
 
     try {
       await streamRun(payload, (eventName, data) => {
@@ -865,41 +867,12 @@
     }
   }
 
-  function renderModels(payload) {
-    const select = $("#model-select");
-    if (!select) return;
-    const models = payload.models || [];
-    const defaultModel = payload.default_model || "";
-    const saved = localStorage.getItem("par_selected_model") || "";
-    select.replaceChildren();
-
-    if (models.length === 0) {
-      const opt = document.createElement("option");
-      opt.value = defaultModel;
-      opt.textContent = defaultModel || "default";
-      select.appendChild(opt);
-      return;
-    }
-
-    for (const item of models) {
-      const opt = document.createElement("option");
-      opt.value = item.id;
-      opt.textContent =
-        item.id === defaultModel ? `${item.id} (ค่าเริ่มต้น)` : item.id;
-      select.appendChild(opt);
-    }
-
-    const target =
-      models.some((m) => m.id === saved) ? saved : defaultModel || models[0].id;
-    select.value = target;
-  }
-
   async function loadModels() {
     try {
       const response = await api("/api/agent/models");
-      renderModels(await response.json());
+      window.PARComposer.setModels(await response.json());
     } catch {
-      renderModels({ default_model: "", models: [] });
+      window.PARComposer.setModels({ default_model: "", models: [] });
     }
   }
 
@@ -1254,13 +1227,6 @@
     $("#prompt-modal").addEventListener("click", (event) => {
       if (event.target === $("#prompt-modal")) closePromptModal();
     });
-    const modelSelect = $("#model-select");
-    if (modelSelect) {
-      modelSelect.addEventListener("change", (event) => {
-        localStorage.setItem("par_selected_model", event.target.value);
-      });
-    }
-
     $("#max-steps").addEventListener("change", (event) => {
       savePref("maxSteps", Number(event.target.value) || 5);
     });
@@ -1270,6 +1236,7 @@
   }
 
   async function init() {
+    window.PARComposer.init({ fetchJson: api });
     bind();
     applyPrefs();
     syncBackdrop();

@@ -91,5 +91,13 @@ def test_models_endpoint_proxy_and_fallback(monkeypatch):
 def test_ui_includes_model_picker():
     html = client.get("/ui/").text
     js = client.get("/ui/js/app.js").text
-    assert 'id="model-select"' in html
+    composer = client.get("/ui/js/composer.js").text
+    assert 'id="model-picker"' in html
+    assert 'id="model-menu"' in html
+    assert 'id="attach-btn"' in html
+    assert 'id="model-select"' not in html
     assert "/api/agent/models" in js
+    assert "par_selected_model" in composer
+    assert "/api/agent/workspace/file" in composer
+    assert "workspace_context" in js
+    assert "getWorkspaceContext" in js

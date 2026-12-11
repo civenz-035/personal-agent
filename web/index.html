@@ -84,12 +84,6 @@
             </button>
             <div id="settings-menu" class="dropdown narrow" hidden>
               <label class="field">
-                <span>โมเดล</span>
-                <select id="model-select" aria-label="เลือกโมเดล">
-                  <option value="">กำลังโหลด...</option>
-                </select>
-              </label>
-              <label class="field">
                 <span>จำนวน step สูงสุด</span>
                 <input id="max-steps" type="number" min="1" max="20" value="5" />
               </label>
@@ -125,15 +119,64 @@
 
       <div class="composer-wrap">
         <form id="composer" class="composer">
+          <div id="attachments" class="attachments" hidden></div>
+          <div id="attach-row" class="attach-row" hidden>
+            <input
+              id="attach-path"
+              type="text"
+              placeholder="path ใน workspace เช่น README.md"
+              autocomplete="off"
+            />
+            <button id="attach-submit" class="chip-btn" type="button">แนบ</button>
+            <button id="attach-cancel" class="chip-btn ghost" type="button">ยกเลิก</button>
+            <span id="attach-meta" class="muted tiny"></span>
+          </div>
           <textarea
             id="prompt"
             rows="1"
             placeholder="พิมพ์คำสั่ง..."
             autocomplete="off"
           ></textarea>
-          <button id="send" class="send-btn" type="submit" title="ส่ง (Enter)">↑</button>
+          <div class="composer-bar">
+            <div class="composer-left">
+              <div class="menu-wrap">
+                <button
+                  id="attach-btn"
+                  class="composer-icon"
+                  type="button"
+                  aria-haspopup="true"
+                  aria-expanded="false"
+                  title="แนบไฟล์เป็น context"
+                >
+                  +
+                </button>
+                <div id="attach-menu" class="dropdown up attach-menu" hidden>
+                  <button id="attach-file" class="dropdown-action" type="button">
+                    แนบไฟล์จาก workspace
+                  </button>
+                  <p class="dropdown-note">ไฟล์จะถูกส่งเป็น context ของข้อความถัดไป (สูงสุด 64KB)</p>
+                </div>
+              </div>
+              <div class="menu-wrap">
+                <button
+                  id="model-picker"
+                  class="model-picker"
+                  type="button"
+                  aria-haspopup="listbox"
+                  aria-expanded="false"
+                  title="เลือกโมเดล"
+                >
+                  <span id="model-label">default</span>
+                  <span id="model-badge" class="model-badge" hidden>Free</span>
+                  <span class="model-chevron">⌄</span>
+                </button>
+                <div id="model-menu" class="dropdown up model-menu" role="listbox" hidden></div>
+              </div>
+            </div>
+            <button id="send" class="send-btn" type="submit" title="ส่ง (Enter)">↑</button>
+          </div>
         </form>
-        <p class="composer-hint">Enter ส่ง · Shift+Enter ขึ้นบรรทัดใหม่</p>
+        <p class="composer-hint">Enter ส่ง · Shift+Enter ขึ้นบรรทัดใหม่ · + แนบไฟล์</p>
       </div>
     </main>
 
@@ -174,6 +217,7 @@
       </div>
     </div>
 
+    <script src="/ui/js/composer.js"></script>
     <script src="/ui/js/app.js"></script>
   </body>
 </html>

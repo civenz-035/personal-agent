@@ -852,9 +852,10 @@ body.sidebar-open .sidebar {
   max-width: var(--chat-width);
   margin: 0 auto;
   display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  padding: 7px 7px 7px 14px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 10px 10px 8px 12px;
   border: 1px solid var(--border);
   border-radius: 16px;
   background: var(--surface);
@@ -867,9 +868,10 @@ body.sidebar-open .sidebar {
 
 .composer textarea {
   flex: 1;
+  width: 100%;
   min-height: 24px;
   max-height: 160px;
-  padding: 7px 0;
+  padding: 4px 2px;
   border: none;
   outline: none;
   background: transparent;
@@ -913,6 +915,209 @@ body.sidebar-open .sidebar {
   text-align: center;
   font-size: 10px;
   color: var(--faint);
+}
+
+/* ---------- composer bar (attach + model picker) ---------- */
+
+.composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.composer-left {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.composer-icon {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.composer-icon:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.model-picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 320px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.model-picker:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+#model-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-chevron {
+  flex: none;
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+.model-badge {
+  flex: none;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.dropdown.up {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+.attach-menu {
+  left: 0;
+  right: auto;
+  width: 240px;
+}
+
+.model-menu {
+  left: 0;
+  right: auto;
+  width: 300px;
+  padding: 6px;
+}
+
+.model-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.model-option:hover {
+  background: var(--surface-3);
+}
+
+.model-option.is-active {
+  background: var(--surface-3);
+}
+
+.model-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.attach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 4px 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.attach-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attach-remove {
+  flex: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 3px;
+  cursor: pointer;
+}
+
+.attach-remove:hover {
+  color: var(--text);
+}
+
+.attach-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.attach-row[hidden],
+.attachments[hidden] {
+  display: none;
+}
+
+.attach-row input {
+  flex: 1;
+  min-width: 140px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.attach-row input:focus {
+  border-color: #454545;
+}
+
+#attach-meta {
+  flex-basis: 100%;
 }
 
 /* ---------- tools ---------- */

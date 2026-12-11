@@ -121,7 +121,8 @@ The Bedrock Mantle proxy at `100.119.5.0:4098` currently does not validate an in
 - **Web UI:** chat-first single-page UI at `/ui/` in a dark neutral theme (OpenCode-style grays). Full-height layout with no page scroll: sidebar slides in/out, tools and settings live in dropdown menus, pending approvals slide over from the right, and only the transcript scrolls. Answers stream token by token with a typing caret, the transcript auto-follows new output until you scroll up (then a jump-to-latest button appears), and the work log stays collapsed per message. No build step and no CDN, so it works offline.
 - **Agent loop:** bounded tool-use cycle, configurable step limit, provider abstraction, run-level timeout, active run cancellation, and event streaming over Server-Sent Events.
 - **Auth & RBAC:** optional `PAR_API_TOKEN` (`ADMIN`) and `PAR_READONLY_TOKEN` (`READER`) via `Authorization: Bearer` or `X-API-Key`. Open in local dev mode when unset.
-- **Model catalog:** `GET /api/agent/models` queries the proxy `/v1/models` with safe fallback; the Web UI includes a persistent Model Picker under Settings.
+- **Model catalog:** `GET /api/agent/models` queries the proxy `/v1/models` with safe fallback; the Web UI composer has a persistent model picker (next to `+`).
+- **Composer attachments:** `+` attaches a workspace file as context. It is sent as `workspace_context` with the next message, then cleared (max 5 files, 64KB each).
 - **Tools:** calculator, current time, workspace file read/write/list/search, and shell command execution. File and shell tools are rooted at `WORKSPACE_ROOT`.
 - **Tool access:** `enabled_tools` limits both the schemas shown to the model and the tools the runtime will execute. Unknown tool names are rejected.
 - **Human approval:** write and dangerous tools pause for approval. Pending runs retain their tool allowlist and mesh setting when resumed.
@@ -142,6 +143,7 @@ The Bedrock Mantle proxy at `100.119.5.0:4098` currently does not validate an in
 | `GET` | `/api/agent/runs` | List active in-flight runs (`READER`) |
 | `POST` | `/api/agent/runs/{run_id}/cancel` | Cancel an active run (`ADMIN`) |
 | `GET` | `/api/agent/models` | List available models with fallback (`READER`) |
+| `GET` | `/api/agent/workspace/file` | Read one workspace file for attachment (`READER`, max 64KB) |
 | `GET` / `PUT` | `/api/agent/prompt` | Read (`READER`) or save (`ADMIN`) SOUL.md / AGENTS.md |
 | `GET` | `/api/agent/tools` | List built-in tool schemas (`READER`) |
 | `GET` | `/api/agent/mesh` | List specialist profiles (`READER`) |

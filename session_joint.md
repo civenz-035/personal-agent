@@ -28,7 +28,7 @@ python -m pytest -q                    # baseline ต้องเขียว
 - **Core:** M0–M16 ครบ — AgentLoop, tools, memory (short/long), skills, mesh, HITL approval, traces, lifecycle/cancel, streaming
 - **ช่องทาง:** Web UI + WhatsApp Channel Gateway (`app/channels/`)
 - **Persona:** `SOUL.md` + `AGENTS.md` ใน `data/prompts/` แก้จาก UI ได้ (hot reload, เพดาน 8,000 ตัวอักษร)
-- **UI:** ธีมเทา OpenCode, ไม่มี page scroll, stream token, markdown, approval drawer, model picker, prompt editor
+- **UI:** ธีมเทา OpenCode, ไม่มี page scroll, stream token, markdown, approval drawer, composer มี `+` แนบไฟล์ + model picker ในตัว, prompt editor
 - **ความจำฝั่ง UI:** เปิดกลับมาที่ session ล่าสุด + จำ model / step / mesh / sidebar (`localStorage`)
 - **Deploy:** `dice-lab` (LightSail) รันด้วย systemd, deploy คำสั่งเดียว
 
@@ -76,7 +76,7 @@ python -m pytest -q                    # baseline ต้องเขียว
 | `app/memory/` | short-term (`store.py`), long-term (`long_term.py`), context (`context.py`) |
 | `app/tools/builtin/` | file / shell / calculator / time / memory / skill tools |
 | `app/security/` | auth (RBAC), policy (risk), approvals (SQLite) |
-| `web/index.html`, `web/css/app.css`, `web/js/app.js` | UI static (ไม่มี build/CDN) |
+| `web/index.html`, `web/css/app.css`, `web/js/app.js`, `web/js/composer.js` | UI static (ไม่มี build/CDN) · composer.js = model picker + แนบไฟล์ |
 | `deploy/` | `personal-agent.service` + `deploy_lightsail.sh` |
 | `scripts/handoff.py` | อัปเดต block สถานะในไฟล์นี้ |
 | `AGENTS.md` | กติกาการจัดโค้ด + invariants |
@@ -109,6 +109,7 @@ python -m pytest -q                    # baseline ต้องเขียว
 
 ## Changelog (ใหม่ → เก่า)
 
+- composer: ปุ่ม `+` แนบไฟล์ workspace + model picker ในกล่องพิมพ์ (`web/js/composer.js`, `app/api/routes/workspace.py`, `GET /api/agent/workspace/file`)
 - slash command `/session-summary` แทน `/handoff` (ไฟล์ `.opencode/commands/session-summary.md`)
 - `435ad06`, `ebee5fb` handoff ritual + auto facts block (`scripts/handoff.py`)
 - `85cca34` UI จำการตั้งค่า + เปิด session ล่าสุดกลับมาอัตโนมัติ
