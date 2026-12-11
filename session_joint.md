@@ -4,8 +4,8 @@
 > ไฟล์นี้คือจุดเริ่มงานของ session ใหม่ — อ่านแล้วทำงานต่อได้เลย ไม่ต้องเดา
 
 <!-- HANDOFF:FACTS:START -->
-> **อัปเดตล่าสุด:** 2026-12-11 19:42 · commit `2fe7153` (master)
-> **ไฟล์ค้างแก้:** 0 · **commit ล่าสุด:** fix(config): expand $HOME in workspace, skills and plugins paths
+> **อัปเดตล่าสุด:** 2026-12-11 20:11 · commit `32aaab4` (master)
+> **ไฟล์ค้างแก้:** 0 · **commit ล่าสุด:** docs: refresh handoff facts block
 > **tests:** 107 passed
 <!-- HANDOFF:FACTS:END -->
 
@@ -28,9 +28,9 @@ python -m pytest -q                    # baseline ต้องเขียว
 - **Core:** M0–M16 ครบ — AgentLoop, tools, memory (short/long), skills, mesh, HITL approval, traces, lifecycle/cancel, streaming
 - **ช่องทาง:** Web UI + WhatsApp Channel Gateway (`app/channels/`)
 - **Persona:** `SOUL.md` + `AGENTS.md` ใน `data/prompts/` แก้จาก UI ได้ (hot reload, เพดาน 8,000 ตัวอักษร)
-- **UI:** ธีมเทา OpenCode, ไม่มี page scroll, stream token, markdown, approval drawer, composer มี `+` แนบไฟล์ + model picker ในตัว, prompt editor
+- **UI:** ธีมเทา OpenCode, ไม่มี page scroll, stream token, markdown, approval drawer, composer มี `+` แนบไฟล์ workspace (ส่งเป็น `workspace_context`) + model picker ในตัว, prompt editor
 - **ความจำฝั่ง UI:** เปิดกลับมาที่ session ล่าสุด + จำ model / step / mesh / sidebar (`localStorage`)
-- **Deploy:** `dice-lab` (LightSail) รันด้วย systemd, deploy คำสั่งเดียว
+- **Deploy:** `dice-lab` (LightSail) รันด้วย systemd, deploy คำสั่งเดียว — Windows กับ dice-lab ใช้โค้ดชุดเดียวกันแล้ว (107 tests ผ่านทั้งคู่)
 
 ## บริการที่รันอยู่
 
@@ -42,7 +42,7 @@ python -m pytest -q                    # baseline ต้องเขียว
 ## ต้องทำด่วน (ทำก่อนฟีเจอร์ใหม่)
 
 1. **ยังไม่มี login** — ใครอยู่ใน tailnet เข้าได้และสั่ง agent รัน tool ได้ (ทั้ง 2 เครื่อง) → จำกัดด้วย Tailscale ACL หรือทำหน้าใส่ token ใน UI
-2. **แยกไฟล์ใหญ่ 2 ไฟล์ก่อนเพิ่มของใหม่** — `web/js/app.js` (~1,300 บรรทัด), `app/api/routes/agent.py` (~1,200) แยกแบบไม่เปลี่ยนพฤติกรรม แล้วค่อยต่อฟีเจอร์ (ดู `AGENTS.md`)
+2. **แยกไฟล์ใหญ่ 2 ไฟล์ก่อนเพิ่มของใหม่** — `web/js/app.js` (~1,250 บรรทัด), `app/api/routes/agent.py` (~1,200) แยกแบบไม่เปลี่ยนพฤติกรรม แล้วค่อยต่อฟีเจอร์ (ดู `AGENTS.md`)
 3. **draft ข้อความยังหาย** เมื่อ reload — ถ้าจะทำ ควรทำพร้อม rename session (ทั้งคู่เป็นงานฝั่ง UI store)
 
 ## ปัญหา / ข้อจำกัดที่รู้อยู่
@@ -54,15 +54,18 @@ python -m pytest -q                    # baseline ต้องเขียว
 - **localStorage ผูกกับ origin:** `100.69.181.45:8000` กับ `100.119.5.0:8000` คนละที่เก็บ การตั้งค่าไม่ sync
 - **Windows Python 3.9.13:** ใช้ `Optional[...]`, `List[...]` เท่านั้น ห้าม `X | None`
 - **Static cache:** แก้ JS/CSS แล้วต้อง `Ctrl+F5`
+- **แนบไฟล์จำกัดใน `WORKSPACE_ROOT`:** Windows = โฟลเดอร์โปรเจกต์, dice-lab = `/home/ubuntu` (คนละที่) → path ที่พิมพ์ต้องอยู่ใต้ root ของเครื่องนั้น (ไฟล์โปรเจกต์บน dice-lab อยู่ `/mnt/data/...` จึงแนบด้วย path relative ไม่ได้)
+- **badge `Free`:** ขึ้นเฉพาะ model id ที่มีคำว่า `free` — proxy ปัจจุบันยังไม่มีโมเดล چنینชื่อ
 
 ## Backlog (เรียงตามลำดับที่ควรทำ)
 
 1. แยก `app.js` → `sessions.js` / `stream.js` / `approvals.js` / `settings.js` (ES modules, ไม่มี build step)
 2. แยก `agent.py` → `run.py` / `sessions.py` / `tools.py` / `prompt.py`
 3. Draft persistence + rename session + export แชท (JSON/MD)
-4. หน้า Settings: จัดการ token, ดู path/DB, health ของ proxy
-5. Auth แบบจริงจัง (ถ้าจะเปิดนอก tailnet)
-6. WhatsApp: หน้าตั้งค่า channel จาก UI
+4. Composer: เปลี่ยนจากการพิมพ์ path เป็นตัวเลือกไฟล์ (list จาก workspace) + drag & drop
+5. หน้า Settings: จัดการ token, ดู path/DB, health ของ proxy
+6. Auth แบบจริงจัง (ถ้าจะเปิดนอก tailnet)
+7. WhatsApp: หน้าตั้งค่า channel จาก UI
 
 ## แผนที่ไฟล์สำคัญ
 
@@ -109,9 +112,10 @@ python -m pytest -q                    # baseline ต้องเขียว
 
 ## Changelog (ใหม่ → เก่า)
 
+- `9a7b236` composer: ปุ่ม `+` แนบไฟล์ workspace + model picker ในกล่องพิมพ์ (`web/js/composer.js`, `app/api/routes/workspace.py`, `GET /api/agent/workspace/file`)
 - `2fe7153` config ขยาย `$HOME`/`~` ใน `WORKSPACE_ROOT`, `SKILLS_DIR`, `PLUGINS_DIR` (systemd ไม่ขยายให้)
-- composer: ปุ่ม `+` แนบไฟล์ workspace + model picker ในกล่องพิมพ์ (`web/js/composer.js`, `app/api/routes/workspace.py`, `GET /api/agent/workspace/file`)
-- slash command `/session-summary` แทน `/handoff` (ไฟล์ `.opencode/commands/session-summary.md`)
+- `32aaab4` docs: handoff block
+- `6a926bb` slash command `/session-summary` แทน `/handoff` + tests (`tests/test_handoff.py`)
 - `435ad06`, `ebee5fb` handoff ritual + auto facts block (`scripts/handoff.py`)
 - `85cca34` UI จำการตั้งค่า + เปิด session ล่าสุดกลับมาอัตโนมัติ
 - `c16501a` เพิ่ม `AGENTS.md` (กติกาจัดโค้ด) + handoff block
