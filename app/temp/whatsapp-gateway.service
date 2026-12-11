@@ -1,0 +1,16 @@
+[Unit]
+Description=WhatsApp Gateway for Personal-Agent (Baileys)
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/mnt/data/projects/personal-agent/whatsapp-gateway
+ExecStart=/usr/bin/node dist/index.js
+Restart=always
+RestartSec=10
+StandardOutput=append:/mnt/data/projects/personal-agent/whatsapp-gateway/gateway.log
+StandardError=append:/mnt/data/projects/personal-agent/whatsapp-gateway/gateway.log
+
+[Install]
+WantedBy=multi-user.target

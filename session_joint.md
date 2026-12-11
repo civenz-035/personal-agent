@@ -4,8 +4,8 @@
 > ไฟล์นี้คือจุดเริ่มงานของ session ใหม่ — อ่านแล้วทำงานต่อได้เลย ไม่ต้องเดา
 
 <!-- HANDOFF:FACTS:START -->
-> **อัปเดตล่าสุด:** 2026-12-11 22:38 · commit `05eaac8` (master)
-> **ไฟล์ค้างแก้:** 0 · **commit ล่าสุด:** fix: Remove WebSocket - use REST API only for Agent connection
+> **อัปเดตล่าสุด:** 2026-12-12 01:53 · commit `f3b2c64` (master)
+> **ไฟล์ค้างแก้:** 2 · **commit ล่าสุด:** fix: skip protocolMessage to prevent double response
 > **tests:** 123 passed
 <!-- HANDOFF:FACTS:END -->
 
@@ -27,7 +27,8 @@ python -m pytest -q                    # baseline ต้องเขียว
 
 - **Core:** M0–M16 ครบ — AgentLoop, tools, memory (short/long), skills, mesh, HITL approval, traces, lifecycle/cancel, streaming
 - **ช่องทาง:** Web UI + WhatsApp Channel Gateway (`app/channels/`) — รองรับทั้ง WhatsApp Cloud API (Official) และ Baileys (Unofficial)
-- **WhatsApp Gateway:** Node.js gateway (`whatsapp-gateway/`) ใช้ Baileys เชื่อมที่ `http://100.119.5.0:8000/api/channels/baileys/webhook`
+- **WhatsApp Gateway:** Node.js gateway (`whatsapp-gateway/`) รันบน dice-lab ด้วย systemd, Auto-start เมื่อ boot, เบอร์ 66918758443
+- **WhatsApp Double Response Fix:** Filter protocolMessage ไม่ให้ส่งไปให้ Agent
 - **Persona:** `SOUL.md` + `AGENTS.md` ใน `data/prompts/` แก้จาก UI ได้ (hot reload, เพดาน 8,000 ตัวอักษร)
 - **UI:** ธีมเทา OpenCode, ไม่มี page scroll, stream token, markdown, approval drawer, composer มี `+` แนบไฟล์ workspace (ส่งเป็น `workspace_context`) + model picker ในตัว, prompt editor
 - **ความจำฝั่ง UI:** เปิดกลับมาที่ session ล่าสุด + จำ model / step / mesh / sidebar (`localStorage`)
@@ -42,9 +43,9 @@ python -m pytest -q                    # baseline ต้องเขียว
 
 ## ต้องทำด่วน (ทำก่อนฟีเจอร์ใหม่)
 
-1. **WhatsApp Gateway session หาย** — ต้องลบ `auth_info_baileys/` และสแกน QR ใหม่ แต่เจอ error 401 (Connection Failure) → อาจต้องใช้เบอร์ใหม่หรือรอ WhatsApp unlock
-2. **ยังไม่มี login** — ใครอยู่ใน tailnet เข้าได้และสั่ง agent รัน tool ได้ (ทั้ง 2 เครื่อง) → จำกัดด้วย Tailscale ACL หรือทำหน้าใส่ token ใน UI
-3. **แยกไฟล์ใหญ่ 2 ไฟล์ก่อนเพิ่มของใหม่** — `web/js/app.js` (~1,250 บรรทัด), `app/api/routes/agent.py` (~1,200) แยกแบบไม่เปลี่ยนพฤติกรรม แล้วค่อยต่อฟีเจอร์ (ดู `AGENTS.md`)
+1. **ยังไม่มี login** — ใครอยู่ใน tailnet เข้าได้และสั่ง agent รัน tool ได้ (ทั้ง 2 เครื่อง) → จำกัดด้วย Tailscale ACL หรือทำหน้าใส่ token ใน UI
+2. **แยกไฟล์ใหญ่ 2 ไฟล์ก่อนเพิ่มของใหม่** — `web/js/app.js` (~1,250 บรรทัด), `app/api/routes/agent.py` (~1,200) แยกแบบไม่เปลี่ยนพฤติกรรม แล้วค่อยต่อฟีเจอร์ (ดู `AGENTS.md`)
+3. **Windows agent ไม่ได้รัน** — ถ้าต้องการ dev บน Windows ต้องรัน `run.ps1`
 
 ## ปัญหา / ข้อจำกัดที่รู้อยู่
 
@@ -114,6 +115,8 @@ python -m pytest -q                    # baseline ต้องเขียว
 
 ## Changelog (ใหม่ → เก่า)
 
+- `f3b2c64` fix: skip protocolMessage to prevent double response
+- `5bc9687` fix: save WhatsApp QR code as PNG file for easier scanning
 - `05eaac8` WhatsApp Gateway: ลบ WebSocket, ใช้ REST API only (`whatsapp-gateway/src/agent-bridge.ts`)
 - `13b55b2` WhatsApp Gateway: เปลี่ยน default URL เป็น `100.119.5.0:8000`
 - `61a2b4c` WhatsApp Gateway: เก็บ full JID format สำหรับ sending messages
