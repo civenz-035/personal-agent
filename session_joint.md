@@ -4,9 +4,9 @@
 > ไฟล์นี้คือจุดเริ่มงานของ session ใหม่ — อ่านแล้วทำงานต่อได้เลย ไม่ต้องเดา
 
 <!-- HANDOFF:FACTS:START -->
-> **อัปเดตล่าสุด:** 2026-12-11 17:04 · commit `6a926bb` (master)
-> **ไฟล์ค้างแก้:** 0 · **commit ล่าสุด:** feat(commands): rename handoff ritual to /session-summary and cover it with tests
-> **tests:** 102 passed
+> **อัปเดตล่าสุด:** 2026-12-11 19:42 · commit `2fe7153` (master)
+> **ไฟล์ค้างแก้:** 0 · **commit ล่าสุด:** fix(config): expand $HOME in workspace, skills and plugins paths
+> **tests:** 107 passed
 <!-- HANDOFF:FACTS:END -->
 
 ## เปิด session ใหม่ ทำ 4 อย่างนี้ (60 วินาที)
@@ -109,6 +109,7 @@ python -m pytest -q                    # baseline ต้องเขียว
 
 ## Changelog (ใหม่ → เก่า)
 
+- `2fe7153` config ขยาย `$HOME`/`~` ใน `WORKSPACE_ROOT`, `SKILLS_DIR`, `PLUGINS_DIR` (systemd ไม่ขยายให้)
 - composer: ปุ่ม `+` แนบไฟล์ workspace + model picker ในกล่องพิมพ์ (`web/js/composer.js`, `app/api/routes/workspace.py`, `GET /api/agent/workspace/file`)
 - slash command `/session-summary` แทน `/handoff` (ไฟล์ `.opencode/commands/session-summary.md`)
 - `435ad06`, `ebee5fb` handoff ritual + auto facts block (`scripts/handoff.py`)
