@@ -124,8 +124,15 @@ class BaileysAdapter(ChannelAdapter):
                 return result
 
         except httpx.HTTPStatusError as e:
-            logger.error(f"HTTP error sending to Baileys gateway: {e}")
-            return {"error": str(e), "success": False}
+            detail = str(e)
+            try:
+                err_body = e.response.json()
+                if isinstance(err_body, dict) and err_body.get("error"):
+                    detail = str(err_body["error"])
+            except Exception:
+                pass
+            logger.error(f"HTTP error sending to Baileys gateway: {detail}")
+            return {"error": detail, "success": False}
         except Exception as e:
             logger.error(f"Error sending to Baileys gateway: {e}")
             return {"error": str(e), "success": False}

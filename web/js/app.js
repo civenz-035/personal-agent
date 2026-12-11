@@ -245,7 +245,12 @@
       let detail = `${response.status} ${response.statusText}`;
       try {
         const body = await response.json();
-        if (body && body.detail) detail = body.detail;
+        if (body && body.detail) {
+          detail =
+            typeof body.detail === "string"
+              ? body.detail
+              : JSON.stringify(body.detail);
+        }
       } catch {
         /* keep the status text */
       }

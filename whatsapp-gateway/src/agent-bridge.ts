@@ -58,11 +58,16 @@ export class AgentBridge {
       }
 
       const data = await response.json() as any;
-      
-      // Extract reply from the first processed message
-      const reply = data.replies?.[0]?.reply || '';
-      
+      const first = data.replies?.[0];
+      const reply = first?.reply || '';
+
       console.log(`✅ Agent response: ${reply.substring(0, 100)}...`);
+
+      // ChannelGateway already sends the reply via BaileysAdapter (/send).
+      // Only fall back to returning text if adapter delivery failed.
+      if (first?.delivered) {
+        return null;
+      }
 
       return {
         text: reply,

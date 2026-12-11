@@ -250,17 +250,19 @@ class ChannelGateway:
             session_store.append_messages(session_id, new_messages)
             reply_text = result.answer or "(no response)"
 
-        await self.adapter.send_message(
+        delivery = await self.adapter.send_message(
             OutboundMessage(
                 chat_id=inbound.chat_id,
                 text=reply_text,
                 reply_to_message_id=inbound.message_id,
             )
         )
+        delivered = not (isinstance(delivery, dict) and delivery.get("error"))
         return {
             "session_id": session_id,
             "reply": reply_text,
             "stop_reason": result.stop_reason,
+            "delivered": delivered,
         }
 
     async def handle_webhook(self, payload: Dict[str, Any]) -> List[Dict[str, Any]]:
