@@ -10,14 +10,19 @@ UNIT_DST="/etc/systemd/system/${SERVICE_NAME}.service"
 cd "$APP_DIR"
 git pull --ff-only
 
-if [ ! -d ".venv" ]; then
+if [ ! -x ".venv/bin/python" ]; then
+    rm -rf .venv
     python3 -m venv .venv
 fi
 
-.venv/bin/pip install --upgrade pip
-.venv/bin/pip install -r requirements.txt
+if ! .venv/bin/python -m pip --version >/dev/null 2>&1; then
+    .venv/bin/python -m ensurepip --upgrade
+fi
+
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -r requirements.txt
 if [ -f requirements-dev.txt ]; then
-    .venv/bin/pip install -r requirements-dev.txt
+    .venv/bin/python -m pip install -r requirements-dev.txt
 fi
 
 if [ ! -f ".env" ]; then
