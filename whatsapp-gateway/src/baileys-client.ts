@@ -16,7 +16,7 @@ import {
 } from '@whiskeysockets/baileys';
 import { Boom } from '@hapi/boom';
 import pino from 'pino';
-// @ts-expect-error qrcode has no bundled type declarations
+// @ts-ignore qrcode types may be absent in dev environments
 import * as QR from 'qrcode';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -85,7 +85,7 @@ export class BaileysClient {
           width: 400,
           margin: 2,
           color: { dark: '#000000', light: '#ffffff' }
-        }, (err: Error | null) => {
+        }, (err: Error | null | undefined) => {
           if (err) {
             console.error('Failed to save QR code:', err);
           } else {
