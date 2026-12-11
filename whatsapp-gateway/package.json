@@ -14,13 +14,11 @@
     "@whiskeysockets/baileys": "^6.6.0",
     "pino": "^8.16.0",
     "pino-pretty": "^10.3.0",
-    "qrcode-terminal": "^0.12.0",
-    "ws": "^8.14.0"
+    "qrcode-terminal": "^0.12.0"
   },
   "devDependencies": {
     "@types/node": "^20.10.0",
     "@types/qrcode-terminal": "^0.12.2",
-    "@types/ws": "^8.5.10",
     "tsx": "^4.7.0",
     "typescript": "^5.3.0"
   },
