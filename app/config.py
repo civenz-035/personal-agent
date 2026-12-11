@@ -6,6 +6,12 @@ from pathlib import Path
 from typing import List, Optional
 
 
+def _env_path(name: str, default: str) -> Path:
+    """Resolve a path from env, expanding `$HOME`/`~` (systemd does not)."""
+    raw = os.path.expandvars(os.path.expanduser(os.getenv(name, default)))
+    return Path(raw).resolve()
+
+
 @dataclass(frozen=True)
 class AppSettings:
     app_name: str
@@ -50,9 +56,9 @@ class AppSettings:
             model_api_key=os.getenv("MODEL_API_KEY") or None,
             model_name=os.getenv("MODEL_NAME", "deepseek.v3.1"),
             model_timeout_sec=float(os.getenv("MODEL_TIMEOUT_SEC", "300")),
-            workspace_root=Path(os.getenv("WORKSPACE_ROOT", ".")).resolve(),
-            skills_dir=Path(os.getenv("SKILLS_DIR", "skills")).resolve(),
-            plugins_dir=Path(os.getenv("PLUGINS_DIR", "plugins")).resolve(),
+            workspace_root=_env_path("WORKSPACE_ROOT", "."),
+            skills_dir=_env_path("SKILLS_DIR", "skills"),
+            plugins_dir=_env_path("PLUGINS_DIR", "plugins"),
             mcp_servers_path=Path(
                 os.getenv("MCP_SERVERS_PATH", "data/mcp_servers.json")
             ),

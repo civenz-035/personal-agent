@@ -75,3 +75,17 @@ def test_fastapi_lifespan_startup_and_shutdown(monkeypatch: pytest.MonkeyPatch):
         assert resp.status_code == 200
         assert resp.json()["status"] == "ok"
     get_settings.cache_clear()
+
+
+def test_workspace_root_expands_home_variables(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # systemd EnvironmentFile passes `$HOME` literally, so the app must expand it.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("WORKSPACE_ROOT", "$HOME/work")
+
+    cfg = AppSettings.from_env()
+    assert cfg.workspace_root == (tmp_path / "work").resolve()
+
+    monkeypatch.setenv("WORKSPACE_ROOT", "~/work2")
+    cfg_tilde = AppSettings.from_env()
+    assert cfg_tilde.workspace_root == (tmp_path / "work2").resolve()
