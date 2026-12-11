@@ -1,5 +1,7 @@
 # Session handoff — Personal Agent Runtime
 
+> **กติกาการจัดโค้ด:** อ่าน `AGENTS.md` ก่อนเพิ่มฟีเจอร์ (1 ฟีเจอร์ = 1 โมดูล, ไฟล์ไม่เกิน ~600 บรรทัด, ห้ามทำ UI พัง)
+
 > ไฟล์นี้คือจุดเริ่มงานสำหรับ fresh session — ครบทุก Milestone (**M0–M16 + Channel Gateway**) แล้ว พร้อม deploy บน Lightsail (`dice-lab`)
 > อัปเดตล่าสุด: 11 ธ.ค. 2026 (หลังจบ M8–M16 + Channel Gateway WhatsApp)
 
