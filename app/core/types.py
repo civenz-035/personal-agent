@@ -16,6 +16,8 @@ AgentEventType = Literal[
     "awaiting_approval",
     "final_answer",
     "max_steps",
+    "cancelled",
+    "timeout",
     "error",
 ]
 
@@ -58,7 +60,13 @@ class AgentResult(BaseModel):
     """Final or paused output returned by AgentLoop.run() / resume()."""
 
     answer: str
-    stop_reason: Literal["final_answer", "max_steps", "awaiting_approval"]
+    stop_reason: Literal[
+        "final_answer",
+        "max_steps",
+        "awaiting_approval",
+        "cancelled",
+        "timeout",
+    ]
     total_steps: int
     model: str
     run_id: Optional[str] = None

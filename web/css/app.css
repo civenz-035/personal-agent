@@ -1000,6 +1000,16 @@ body.sidebar-open .sidebar {
   text-align: center;
 }
 
+.field select {
+  max-width: 170px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: inherit;
+  font-size: 12.5px;
+}
+
 .switch {
   display: flex;
   align-items: center;

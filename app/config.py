@@ -20,6 +20,8 @@ class AppSettings:
     sessions_db_path: Path
     approvals_db_path: Path
     traces_db_path: Path
+    api_auth_token: Optional[str] = None
+    api_readonly_token: Optional[str] = None
 
     @classmethod
     def from_env(cls) -> "AppSettings":
@@ -45,6 +47,8 @@ class AppSettings:
                 os.getenv("APPROVALS_DB_PATH", "data/approvals.db")
             ),
             traces_db_path=Path(os.getenv("TRACES_DB_PATH", "data/traces.db")),
+            api_auth_token=os.getenv("PAR_API_TOKEN") or None,
+            api_readonly_token=os.getenv("PAR_READONLY_TOKEN") or None,
         )
 
 

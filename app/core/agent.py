@@ -29,6 +29,8 @@ class AgentLoop:
         self,
         provider: BaseProvider,
         system_prompt: str = DEFAULT_SYSTEM_PROMPT,
+        workspace_context: str = "",
+        memory_context: str = "",
         max_steps: int = 5,
         tools: Optional[List[Dict[str, Any]]] = None,
         tool_executor: Optional[ToolExecutor] = None,
@@ -39,21 +41,30 @@ class AgentLoop:
         trace_store: Optional[SQLiteTraceStore] = None,
         session_id: Optional[str] = None,
         on_event: Optional[Callable[[AgentEvent], Awaitable[None]]] = None,
+        run_id: Optional[str] = None,
+        run_timeout_sec: Optional[float] = None,
+        cancel_event: Optional[asyncio.Event] = None,
     ):
         if max_steps < 1:
             raise ValueError("max_steps must be >= 1")
         self.provider = provider
         self.system_prompt = system_prompt
+        self.workspace_context = workspace_context
+        self.memory_context = memory_context
         self.max_steps = max_steps
         self.tools = tools
         self.tool_executor = tool_executor
         self.context_manager = context_manager or ContextManager()
+        self.context_history_count = 0
         self.security_policy = security_policy
         self.tool_risk_lookup = tool_risk_lookup
         self.retry_policy = retry_policy or RetryPolicy()
         self.trace_store = trace_store
         self.session_id = session_id
         self.on_event = on_event
+        self.run_id = run_id
+        self.run_timeout_sec = run_timeout_sec
+        self.cancel_event = cancel_event
 
     async def _emit(
         self,
@@ -267,6 +278,7 @@ class AgentLoop:
     ) -> AgentResult:
         """Shared step loop used by both run() and resume()."""
         trace_id = uuid4().hex
+        run_id = self.run_id or trace_id
         run_start = time.perf_counter()
         step_traces: List[StepTrace] = []
         last_model = model or self.provider.default_model
@@ -274,130 +286,204 @@ class AgentLoop:
         await self._emit(
             "run_started",
             step_number=0,
+            run_id=run_id,
             trace_id=trace_id,
             model=last_model,
             max_steps=self.max_steps,
         )
 
-        for step_num in range(start_step, self.max_steps + 1):
-            await self._emit("step_started", step_number=step_num)
-            llm_start = time.perf_counter()
-            response = await self._complete_step(
-                messages=messages,
-                model=model,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                step_num=step_num,
-            )
-            llm_latency_ms = (time.perf_counter() - llm_start) * 1000.0
+        async def _step_loop() -> AgentResult:
+            nonlocal last_model
+            for step_num in range(start_step, self.max_steps + 1):
+                if self.cancel_event is not None and self.cancel_event.is_set():
+                    raise asyncio.CancelledError("Run cancelled")
 
-            last_model = response.model
-            assistant_msg = response.message
-            messages.append(assistant_msg.to_openai_dict())
-
-            usage_raw = response.usage or {}
-            p_tok = int(usage_raw.get("prompt_tokens", 0) or 0)
-            c_tok = int(usage_raw.get("completion_tokens", 0) or 0)
-            t_tok = int(usage_raw.get("total_tokens", p_tok + c_tok) or 0)
-
-            # Stop condition 1: No tool calls -> LLM produced the final answer
-            if not assistant_msg.tool_calls:
-                steps.append(
-                    AgentStep(
-                        step_number=step_num,
-                        assistant_content=assistant_msg.content,
-                    )
-                )
-                step_traces.append(
-                    StepTrace(
-                        step_number=step_num,
-                        llm_latency_ms=llm_latency_ms,
-                        prompt_tokens=p_tok,
-                        completion_tokens=c_tok,
-                        total_tokens=t_tok,
-                    )
-                )
-                usage = self._finalize_trace(
-                    trace_id, last_model, "final_answer", step_num, run_start, step_traces
-                )
-                result = AgentResult(
-                    answer=assistant_msg.content or "",
-                    stop_reason="final_answer",
-                    total_steps=step_num,
-                    model=last_model,
-                    trace_id=trace_id,
-                    usage=usage,
-                    steps=steps,
+                await self._emit("step_started", step_number=step_num)
+                llm_start = time.perf_counter()
+                response = await self._complete_step(
                     messages=messages,
+                    model=model,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    step_num=step_num,
                 )
-                await self._emit(
-                    "final_answer",
-                    step_number=step_num,
-                    answer=result.answer,
-                    trace_id=trace_id,
-                    usage=usage,
-                )
-                return result
+                llm_latency_ms = (time.perf_counter() - llm_start) * 1000.0
 
-            # Stop condition 1b: malformed tool arguments. Asking a human to
-            # approve broken JSON is meaningless, so return the parse error as
-            # an observation and let the model retry with valid arguments.
-            if any(
-                "_raw_invalid_json" in tc.arguments
-                for tc in assistant_msg.tool_calls
-            ):
-                records: List[ToolExecutionRecord] = []
-                for tc in assistant_msg.tool_calls:
-                    await self._emit(
-                        "tool_call",
-                        step_number=step_num,
-                        tool_call_id=tc.id,
-                        name=tc.name,
-                        arguments=tc.arguments,
-                    )
-                    raw = tc.arguments.get("_raw_invalid_json")
-                    if raw is None:
-                        output = (
-                            "Error: not executed because another tool call in "
-                            "this step had malformed JSON arguments."
+                last_model = response.model
+                assistant_msg = response.message
+                messages.append(assistant_msg.to_openai_dict())
+
+                usage_raw = response.usage or {}
+                p_tok = int(usage_raw.get("prompt_tokens", 0) or 0)
+                c_tok = int(usage_raw.get("completion_tokens", 0) or 0)
+                t_tok = int(usage_raw.get("total_tokens", p_tok + c_tok) or 0)
+
+                # Stop condition 1: No tool calls -> LLM produced the final answer
+                if not assistant_msg.tool_calls:
+                    steps.append(
+                        AgentStep(
+                            step_number=step_num,
+                            assistant_content=assistant_msg.content,
                         )
-                    else:
-                        output = (
-                            f"Error: arguments for '{tc.name}' were not valid "
-                            f"JSON: {str(raw)[:300]} - call the tool again with "
-                            "a complete JSON object."
-                        )
-                    record = ToolExecutionRecord(
-                        tool_call_id=tc.id,
-                        name=tc.name,
-                        output=output,
-                        is_error=True,
                     )
-                    records.append(record)
-                    messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": tc.id,
-                            "name": tc.name,
-                            "content": output,
-                        }
+                    step_traces.append(
+                        StepTrace(
+                            step_number=step_num,
+                            llm_latency_ms=llm_latency_ms,
+                            prompt_tokens=p_tok,
+                            completion_tokens=c_tok,
+                            total_tokens=t_tok,
+                        )
+                    )
+                    usage = self._finalize_trace(
+                        trace_id, last_model, "final_answer", step_num, run_start, step_traces
+                    )
+                    result = AgentResult(
+                        answer=assistant_msg.content or "",
+                        stop_reason="final_answer",
+                        total_steps=step_num,
+                        model=last_model,
+                        run_id=run_id,
+                        trace_id=trace_id,
+                        usage=usage,
+                        steps=steps,
+                        messages=messages,
                     )
                     await self._emit(
-                        "tool_result",
+                        "final_answer",
                         step_number=step_num,
-                        tool_call_id=tc.id,
-                        name=tc.name,
-                        output=output,
-                        is_error=True,
+                        answer=result.answer,
+                        run_id=run_id,
+                        trace_id=trace_id,
+                        usage=usage,
                     )
-                steps.append(
-                    AgentStep(
+                    return result
+
+                # Stop condition 1b: malformed tool arguments. Asking a human to
+                # approve broken JSON is meaningless, so return the parse error as
+                # an observation and let the model retry with valid arguments.
+                if any(
+                    "_raw_invalid_json" in tc.arguments
+                    for tc in assistant_msg.tool_calls
+                ):
+                    records: List[ToolExecutionRecord] = []
+                    for tc in assistant_msg.tool_calls:
+                        await self._emit(
+                            "tool_call",
+                            step_number=step_num,
+                            tool_call_id=tc.id,
+                            name=tc.name,
+                            arguments=tc.arguments,
+                        )
+                        raw = tc.arguments.get("_raw_invalid_json")
+                        if raw is None:
+                            output = (
+                                "Error: not executed because another tool call in "
+                                "this step had malformed JSON arguments."
+                            )
+                        else:
+                            output = (
+                                f"Error: arguments for '{tc.name}' were not valid "
+                                f"JSON: {str(raw)[:300]} - call the tool again with "
+                                "a complete JSON object."
+                            )
+                        record = ToolExecutionRecord(
+                            tool_call_id=tc.id,
+                            name=tc.name,
+                            output=output,
+                            is_error=True,
+                        )
+                        records.append(record)
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc.id,
+                                "name": tc.name,
+                                "content": output,
+                            }
+                        )
+                        await self._emit(
+                            "tool_result",
+                            step_number=step_num,
+                            tool_call_id=tc.id,
+                            name=tc.name,
+                            output=output,
+                            is_error=True,
+                        )
+                    steps.append(
+                        AgentStep(
+                            step_number=step_num,
+                            assistant_content=assistant_msg.content,
+                            tool_calls=assistant_msg.tool_calls,
+                            tool_results=records,
+                        )
+                    )
+                    step_traces.append(
+                        StepTrace(
+                            step_number=step_num,
+                            llm_latency_ms=llm_latency_ms,
+                            prompt_tokens=p_tok,
+                            completion_tokens=c_tok,
+                            total_tokens=t_tok,
+                            tool_calls=[tc.name for tc in assistant_msg.tool_calls],
+                        )
+                    )
+                    continue
+
+                # Stop condition 2: Security Gate requires Human-in-the-Loop approval
+                if self._requires_approval(assistant_msg.tool_calls):
+                    step_traces.append(
+                        StepTrace(
+                            step_number=step_num,
+                            llm_latency_ms=llm_latency_ms,
+                            prompt_tokens=p_tok,
+                            completion_tokens=c_tok,
+                            total_tokens=t_tok,
+                            tool_calls=[tc.name for tc in assistant_msg.tool_calls],
+                        )
+                    )
+                    usage = self._finalize_trace(
+                        trace_id,
+                        last_model,
+                        "awaiting_approval",
+                        step_num,
+                        run_start,
+                        step_traces,
+                    )
+                    result = AgentResult(
+                        answer="Paused: awaiting human approval for pending tool call(s).",
+                        stop_reason="awaiting_approval",
+                        total_steps=step_num,
+                        model=last_model,
+                        run_id=run_id,
+                        trace_id=trace_id,
+                        usage=usage,
+                        pending_tool_calls=assistant_msg.tool_calls,
+                        steps=steps,
+                        messages=messages,
+                    )
+                    await self._emit(
+                        "awaiting_approval",
                         step_number=step_num,
-                        assistant_content=assistant_msg.content,
-                        tool_calls=assistant_msg.tool_calls,
-                        tool_results=records,
+                        run_id=run_id,
+                        trace_id=trace_id,
+                        pending_tool_calls=[
+                            tc.model_dump() for tc in assistant_msg.tool_calls
+                        ],
                     )
+                    return result
+
+                # Act + Observe
+                tool_start = time.perf_counter()
+                step_record = await self._execute_tool_batch(
+                    step_num=step_num,
+                    tool_calls=assistant_msg.tool_calls,
+                    messages=messages,
+                    assistant_content=assistant_msg.content,
                 )
+                tool_latency_ms = (time.perf_counter() - tool_start) * 1000.0
+                steps.append(step_record)
+
                 step_traces.append(
                     StepTrace(
                         step_number=step_num,
@@ -406,97 +492,88 @@ class AgentLoop:
                         completion_tokens=c_tok,
                         total_tokens=t_tok,
                         tool_calls=[tc.name for tc in assistant_msg.tool_calls],
+                        tool_errors=sum(1 for r in step_record.tool_results if r.is_error),
+                        tool_latency_ms=tool_latency_ms,
                     )
                 )
-                continue
 
-            # Stop condition 2: Security Gate requires Human-in-the-Loop approval
-            if self._requires_approval(assistant_msg.tool_calls):
-                step_traces.append(
-                    StepTrace(
-                        step_number=step_num,
-                        llm_latency_ms=llm_latency_ms,
-                        prompt_tokens=p_tok,
-                        completion_tokens=c_tok,
-                        total_tokens=t_tok,
-                        tool_calls=[tc.name for tc in assistant_msg.tool_calls],
-                    )
-                )
-                usage = self._finalize_trace(
-                    trace_id,
-                    last_model,
-                    "awaiting_approval",
-                    step_num,
-                    run_start,
-                    step_traces,
-                )
-                result = AgentResult(
-                    answer="Paused: awaiting human approval for pending tool call(s).",
-                    stop_reason="awaiting_approval",
-                    total_steps=step_num,
-                    model=last_model,
-                    trace_id=trace_id,
-                    usage=usage,
-                    pending_tool_calls=assistant_msg.tool_calls,
-                    steps=steps,
-                    messages=messages,
-                )
-                await self._emit(
-                    "awaiting_approval",
-                    step_number=step_num,
-                    trace_id=trace_id,
-                    pending_tool_calls=[
-                        tc.model_dump() for tc in assistant_msg.tool_calls
-                    ],
-                )
-                return result
-
-            # Act + Observe
-            tool_start = time.perf_counter()
-            step_record = await self._execute_tool_batch(
-                step_num=step_num,
-                tool_calls=assistant_msg.tool_calls,
+            # Stop condition 3: Bounded loop guard
+            usage = self._finalize_trace(
+                trace_id, last_model, "max_steps", self.max_steps, run_start, step_traces
+            )
+            result = AgentResult(
+                answer="Stopped: reached max_steps without a final answer.",
+                stop_reason="max_steps",
+                total_steps=self.max_steps,
+                model=last_model,
+                run_id=run_id,
+                trace_id=trace_id,
+                usage=usage,
+                steps=steps,
                 messages=messages,
-                assistant_content=assistant_msg.content,
             )
-            tool_latency_ms = (time.perf_counter() - tool_start) * 1000.0
-            steps.append(step_record)
-
-            step_traces.append(
-                StepTrace(
-                    step_number=step_num,
-                    llm_latency_ms=llm_latency_ms,
-                    prompt_tokens=p_tok,
-                    completion_tokens=c_tok,
-                    total_tokens=t_tok,
-                    tool_calls=[tc.name for tc in assistant_msg.tool_calls],
-                    tool_errors=sum(1 for r in step_record.tool_results if r.is_error),
-                    tool_latency_ms=tool_latency_ms,
-                )
+            await self._emit(
+                "max_steps",
+                step_number=self.max_steps,
+                answer=result.answer,
+                run_id=run_id,
+                trace_id=trace_id,
+                usage=usage,
             )
+            return result
 
-        # Stop condition 3: Bounded loop guard
-        usage = self._finalize_trace(
-            trace_id, last_model, "max_steps", self.max_steps, run_start, step_traces
-        )
-        result = AgentResult(
-            answer="Stopped: reached max_steps without a final answer.",
-            stop_reason="max_steps",
-            total_steps=self.max_steps,
-            model=last_model,
-            trace_id=trace_id,
-            usage=usage,
-            steps=steps,
-            messages=messages,
-        )
-        await self._emit(
-            "max_steps",
-            step_number=self.max_steps,
-            answer=result.answer,
-            trace_id=trace_id,
-            usage=usage,
-        )
-        return result
+        try:
+            if self.run_timeout_sec is not None:
+                return await asyncio.wait_for(_step_loop(), timeout=self.run_timeout_sec)
+            return await _step_loop()
+        except asyncio.TimeoutError:
+            usage = self._finalize_trace(
+                trace_id, last_model, "timeout", len(steps), run_start, step_traces
+            )
+            result = AgentResult(
+                answer=f"Stopped: run timed out after {self.run_timeout_sec}s.",
+                stop_reason="timeout",
+                total_steps=len(steps),
+                model=last_model,
+                run_id=run_id,
+                trace_id=trace_id,
+                usage=usage,
+                steps=steps,
+                messages=messages,
+            )
+            await self._emit(
+                "timeout",
+                step_number=len(steps),
+                answer=result.answer,
+                run_id=run_id,
+                trace_id=trace_id,
+                usage=usage,
+            )
+            return result
+        except asyncio.CancelledError:
+            usage = self._finalize_trace(
+                trace_id, last_model, "cancelled", len(steps), run_start, step_traces
+            )
+            result = AgentResult(
+                answer="Stopped: run was cancelled by user.",
+                stop_reason="cancelled",
+                total_steps=len(steps),
+                model=last_model,
+                run_id=run_id,
+                trace_id=trace_id,
+                usage=usage,
+                steps=steps,
+                messages=messages,
+            )
+            await self._emit(
+                "cancelled",
+                step_number=len(steps),
+                answer=result.answer,
+                run_id=run_id,
+                trace_id=trace_id,
+                usage=usage,
+            )
+            return result
 
     async def run_stream(
         self,
@@ -554,11 +631,32 @@ class AgentLoop:
         max_tokens: int = 4096,
     ) -> AgentResult:
         """Execute the agent loop until final answer, approval pause, or max_steps."""
-        messages: List[Dict[str, Any]] = [
-            {"role": "system", "content": self.system_prompt}
+        prepared_history = await self.context_manager.summarize_history(
+            self.provider, history or [], model=model
+        )
+        summary_parts = [
+            str(message.get("content", ""))
+            for message in prepared_history
+            if message.get("role") == "system"
+            and str(message.get("content", "")).startswith("Earlier conversation summary:")
         ]
-        if history:
-            messages.extend(history)
+        prepared_history = [
+            message for message in prepared_history if message.get("role") != "system"
+        ]
+        self.context_history_count = len(prepared_history)
+        messages: List[Dict[str, Any]] = [
+            {
+                "role": "system",
+                "content": self.context_manager.assemble_system_prompt(
+                    self.system_prompt,
+                    workspace_context=self.workspace_context,
+                    memory=self.memory_context,
+                    conversation_summary="\n".join(summary_parts),
+                ),
+            }
+        ]
+        if prepared_history:
+            messages.extend(prepared_history)
         messages.append({"role": "user", "content": user_input})
 
         return await self._run_steps(

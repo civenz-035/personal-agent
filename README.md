@@ -63,6 +63,8 @@ All settings are read by `app.config.AppSettings`. The process takes one setting
 | `SESSIONS_DB_PATH` | `data/sessions.db` | Conversation history database |
 | `APPROVALS_DB_PATH` | `data/approvals.db` | Pending human approvals database |
 | `TRACES_DB_PATH` | `data/traces.db` | Run trace database |
+| `PAR_API_TOKEN` | unset | Optional Admin Bearer/API-Key token (enables auth when set) |
+| `PAR_READONLY_TOKEN` | unset | Optional Read-Only Bearer/API-Key token (`READER` role) |
 
 Relative paths are resolved from the process working directory. Keep `.env` private; it is ignored by Git.
 
@@ -71,7 +73,9 @@ The Bedrock Mantle proxy at `100.119.5.0:4098` currently does not validate an in
 ## Runtime capabilities
 
 - **Web UI:** chat-first single-page UI at `/ui/` in a dark neutral theme (OpenCode-style grays). Full-height layout with no page scroll: sidebar slides in/out, tools and settings live in dropdown menus, pending approvals slide over from the right, and only the transcript scrolls. Answers stream token by token with a typing caret, the transcript auto-follows new output until you scroll up (then a jump-to-latest button appears), and the work log stays collapsed per message. No build step and no CDN, so it works offline.
-- **Agent loop:** bounded tool-use cycle, configurable step limit, provider abstraction, and event streaming over Server-Sent Events.
+- **Agent loop:** bounded tool-use cycle, configurable step limit, provider abstraction, run-level timeout, active run cancellation, and event streaming over Server-Sent Events.
+- **Auth & RBAC:** optional `PAR_API_TOKEN` (`ADMIN`) and `PAR_READONLY_TOKEN` (`READER`) via `Authorization: Bearer` or `X-API-Key`. Open in local dev mode when unset.
+- **Model catalog:** `GET /api/agent/models` queries the proxy `/v1/models` with safe fallback; the Web UI includes a persistent Model Picker under Settings.
 - **Tools:** calculator, current time, workspace file read/write/list/search, and shell command execution. File and shell tools are rooted at `WORKSPACE_ROOT`.
 - **Tool access:** `enabled_tools` limits both the schemas shown to the model and the tools the runtime will execute. Unknown tool names are rejected.
 - **Human approval:** write and dangerous tools pause for approval. Pending runs retain their tool allowlist and mesh setting when resumed.
@@ -83,18 +87,23 @@ The Bedrock Mantle proxy at `100.119.5.0:4098` currently does not validate an in
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
-| `GET` | `/api/health` | Service health |
-| `POST` | `/api/chat` | Direct model chat |
-| `POST` | `/api/agent/run` | Run the agent |
-| `POST` | `/api/agent/run/stream` | Stream agent events as SSE |
-| `GET` | `/api/agent/tools` | List built-in tool schemas |
-| `GET` | `/api/agent/mesh` | List specialist profiles |
-| `GET` | `/api/agent/sessions` | List saved sessions |
-| `GET` / `DELETE` | `/api/agent/sessions/{session_id}` | Read or delete a session |
-| `GET` | `/api/agent/approvals` | List pending approvals |
-| `POST` | `/api/agent/approvals/{run_id}` | Approve or reject a pending run |
-| `GET` | `/api/agent/traces` | List recent traces |
-| `GET` | `/api/agent/traces/{trace_id}` | Inspect one trace |
+| `GET` | `/api/health` | Service health (public) |
+| `GET` | `/api/auth/status` | Auth status check (public) |
+| `POST` | `/api/chat` | Direct model chat (`ADMIN`) |
+| `POST` | `/api/agent/run` | Run the agent (`ADMIN`) |
+| `POST` | `/api/agent/run/stream` | Stream agent events as SSE (`ADMIN`) |
+| `GET` | `/api/agent/runs` | List active in-flight runs (`READER`) |
+| `POST` | `/api/agent/runs/{run_id}/cancel` | Cancel an active run (`ADMIN`) |
+| `GET` | `/api/agent/models` | List available models with fallback (`READER`) |
+| `GET` | `/api/agent/tools` | List built-in tool schemas (`READER`) |
+| `GET` | `/api/agent/mesh` | List specialist profiles (`READER`) |
+| `GET` | `/api/agent/sessions` | List saved sessions (`READER`) |
+| `GET` / `DELETE` | `/api/agent/sessions/{session_id}` | Read (`READER`) or delete (`ADMIN`) a session |
+| `GET` | `/api/agent/approvals` | List pending approvals (`READER`) |
+| `POST` | `/api/agent/approvals/{run_id}` | Approve or reject a pending run (`ADMIN`) |
+| `POST` | `/api/agent/approvals/{run_id}/stream` | Approve or reject with SSE resume stream (`ADMIN`) |
+| `GET` | `/api/agent/traces` | List recent traces (`READER`) |
+| `GET` | `/api/agent/traces/{trace_id}` | Inspect one trace (`READER`) |
 
 Interactive API documentation is available at `/docs` while the server is running.
 

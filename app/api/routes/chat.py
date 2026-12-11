@@ -1,9 +1,10 @@
 """Chat routes - LLM chat endpoints."""
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from typing import List, Optional
 
 from app.providers.bedrock_mantle import BedrockMantleProvider
+from app.security import Role, require_auth
 
 router = APIRouter()
 
@@ -26,7 +27,11 @@ class ChatResponse(BaseModel):
     model: str
 
 
-@router.post("/chat", response_model=ChatResponse)
+@router.post(
+    "/chat",
+    response_model=ChatResponse,
+    dependencies=[Depends(require_auth(Role.ADMIN))],
+)
 async def chat(request: ChatRequest):
     """Send a chat completion request."""
     try:

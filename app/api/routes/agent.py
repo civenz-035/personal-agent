@@ -2,11 +2,12 @@
 import asyncio
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.core.agent import AgentLoop, DEFAULT_SYSTEM_PROMPT
+from app.config import AppSettings
+from app.core import AgentLoop, DEFAULT_SYSTEM_PROMPT, get_run_manager
 from app.core.types import AgentEvent, AgentStep
 from app.memory import ContextManager, SQLiteSessionStore
 from app.mesh import DelegateTaskTool, create_default_mesh
@@ -16,8 +17,10 @@ from app.providers.bedrock_mantle import BedrockMantleProvider
 from app.security import (
     PendingApproval,
     RiskLevel,
+    Role,
     SQLiteApprovalStore,
     SecurityPolicy,
+    require_auth,
 )
 from app.tools import ToolRegistry, create_default_registry
 
@@ -28,6 +31,8 @@ class AgentRunRequest(BaseModel):
     prompt: str
     session_id: Optional[str] = None
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
+    workspace_context: str = ""
+    memory_context: str = ""
     model: Optional[str] = None
     max_steps: int = Field(default=5, ge=1, le=20)
     max_history_tokens: int = Field(default=6000, ge=256, le=100000)
@@ -35,6 +40,7 @@ class AgentRunRequest(BaseModel):
     max_tokens: int = 4096
     enabled_tools: Optional[List[str]] = None
     enable_mesh: bool = False
+    run_timeout_sec: Optional[float] = Field(default=None, ge=1.0, le=600.0)
 
 
 class AgentRunResponse(BaseModel):
@@ -97,7 +103,16 @@ def _prepare_tool_schemas(
     return registry.to_openai_tools(allowed_names=allowed) or None
 
 
-@router.get("/agent/tools")
+@router.get("/auth/status")
+async def auth_status() -> Dict[str, Any]:
+    """Report whether API token authentication is enabled."""
+    cfg = AppSettings.from_env()
+    return {
+        "auth_required": bool(cfg.api_auth_token or cfg.api_readonly_token),
+    }
+
+
+@router.get("/agent/tools", dependencies=[Depends(require_auth(Role.READER))])
 async def list_agent_tools() -> Dict[str, Any]:
     """List available builtin tools and their OpenAI schemas."""
     registry = create_default_registry()
@@ -108,7 +123,36 @@ async def list_agent_tools() -> Dict[str, Any]:
     }
 
 
-@router.get("/agent/mesh")
+@router.get("/agent/models", dependencies=[Depends(require_auth(Role.READER))])
+async def list_agent_models() -> Dict[str, Any]:
+    """List available LLM models from the provider, with safe fallback."""
+    async with BedrockMantleProvider(timeout=5.0) as provider:
+        default_model = provider.default_model
+        try:
+            models = await provider.list_models()
+            models.sort(key=lambda m: (m["id"] != default_model, m["id"]))
+            return {
+                "default_model": default_model,
+                "source": "proxy",
+                "models": models,
+            }
+        except Exception as exc:
+            return {
+                "default_model": default_model,
+                "source": "fallback",
+                "error": str(exc),
+                "models": [
+                    {
+                        "id": default_model,
+                        "owned_by": "system",
+                        "status": "fallback",
+                        "region": "default",
+                    }
+                ],
+            }
+
+
+@router.get("/agent/mesh", dependencies=[Depends(require_auth(Role.READER))])
 async def list_mesh_specialists() -> Dict[str, Any]:
     """List available specialist subagent profiles in the default mesh."""
     mesh = create_default_mesh()
@@ -117,14 +161,14 @@ async def list_mesh_specialists() -> Dict[str, Any]:
     }
 
 
-@router.get("/agent/sessions")
+@router.get("/agent/sessions", dependencies=[Depends(require_auth(Role.READER))])
 async def list_sessions() -> Dict[str, Any]:
     """List persisted conversation sessions."""
     store = SQLiteSessionStore()
     return {"sessions": store.list_sessions()}
 
 
-@router.get("/agent/sessions/{session_id}")
+@router.get("/agent/sessions/{session_id}", dependencies=[Depends(require_auth(Role.READER))])
 async def get_session_history(session_id: str) -> Dict[str, Any]:
     """Retrieve message history for a specific session_id."""
     store = SQLiteSessionStore()
@@ -134,7 +178,7 @@ async def get_session_history(session_id: str) -> Dict[str, Any]:
     }
 
 
-@router.delete("/agent/sessions/{session_id}")
+@router.delete("/agent/sessions/{session_id}", dependencies=[Depends(require_auth(Role.ADMIN))])
 async def delete_session(session_id: str) -> Dict[str, Any]:
     """Delete a persisted session and its messages."""
     store = SQLiteSessionStore()
@@ -144,21 +188,41 @@ async def delete_session(session_id: str) -> Dict[str, Any]:
     return {"deleted": True, "session_id": session_id}
 
 
-@router.get("/agent/approvals")
+@router.get("/agent/approvals", dependencies=[Depends(require_auth(Role.READER))])
 async def list_pending_approvals() -> Dict[str, Any]:
     """List all paused agent runs awaiting human approval."""
     approval_store = SQLiteApprovalStore()
     return {"approvals": approval_store.list_pending()}
 
 
-@router.get("/agent/traces")
+@router.get("/agent/runs", dependencies=[Depends(require_auth(Role.READER))])
+async def list_active_runs() -> Dict[str, Any]:
+    """List currently active (in-flight) agent runs."""
+    return {"runs": get_run_manager().list_active()}
+
+
+@router.post(
+    "/agent/runs/{run_id}/cancel",
+    dependencies=[Depends(require_auth(Role.ADMIN))],
+)
+async def cancel_active_run(run_id: str) -> Dict[str, Any]:
+    """Cancel an in-flight agent run by run_id."""
+    cancelled = get_run_manager().cancel(run_id)
+    if not cancelled:
+        raise HTTPException(
+            status_code=404, detail=f"Active run '{run_id}' not found"
+        )
+    return {"cancelled": True, "run_id": run_id}
+
+
+@router.get("/agent/traces", dependencies=[Depends(require_auth(Role.READER))])
 async def list_traces(limit: int = 20) -> Dict[str, Any]:
     """List recent agent run traces."""
     trace_store = SQLiteTraceStore()
     return {"traces": trace_store.list_recent(limit=limit)}
 
 
-@router.get("/agent/traces/{trace_id}")
+@router.get("/agent/traces/{trace_id}", dependencies=[Depends(require_auth(Role.READER))])
 async def get_trace(trace_id: str) -> Dict[str, Any]:
     """Inspect a full step-by-step run trace by trace_id."""
     trace_store = SQLiteTraceStore()
@@ -168,7 +232,11 @@ async def get_trace(trace_id: str) -> Dict[str, Any]:
     return trace.model_dump()
 
 
-@router.post("/agent/approvals/{run_id}", response_model=AgentRunResponse)
+@router.post(
+    "/agent/approvals/{run_id}",
+    response_model=AgentRunResponse,
+    dependencies=[Depends(require_auth(Role.ADMIN))],
+)
 async def resolve_approval(run_id: str, decision: ApprovalDecisionRequest):
     """Approve or reject a paused agent run and resume execution."""
     approval_store = SQLiteApprovalStore()
@@ -202,6 +270,8 @@ async def resolve_approval(run_id: str, decision: ApprovalDecisionRequest):
             agent = AgentLoop(
                 provider=provider,
                 system_prompt=pending.system_prompt,
+                workspace_context=pending.workspace_context,
+                memory_context=pending.memory_context,
                 max_steps=pending.max_steps,
                 tools=tool_schemas or None,
                 tool_executor=lambda call: registry.execute(
@@ -230,6 +300,8 @@ async def resolve_approval(run_id: str, decision: ApprovalDecisionRequest):
                         run_id=run_id,
                         session_id=pending.session_id,
                         system_prompt=pending.system_prompt,
+                        workspace_context=pending.workspace_context,
+                        memory_context=pending.memory_context,
                         model=result.model,
                         max_steps=pending.max_steps,
                         current_step=result.total_steps,
@@ -275,114 +347,22 @@ async def resolve_approval(run_id: str, decision: ApprovalDecisionRequest):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
-@router.post("/agent/run", response_model=AgentRunResponse)
-async def run_agent(request: AgentRunRequest):
-    """Run a bounded AgentLoop with tools, memory, and HITL security gate."""
+@router.post(
+    "/agent/approvals/{run_id}/stream",
+    dependencies=[Depends(require_auth(Role.ADMIN))],
+)
+async def resolve_approval_stream(run_id: str, decision: ApprovalDecisionRequest):
+    """Approve or reject a paused agent run and stream live SSE events on resume."""
+    approval_store = SQLiteApprovalStore()
+    pending = approval_store.get(run_id)
+    if pending is None:
+        raise HTTPException(
+            status_code=404, detail=f"Pending approval '{run_id}' not found"
+        )
+
     registry = create_default_registry()
-    context_mgr = ContextManager(max_history_tokens=request.max_history_tokens)
-    session_store = SQLiteSessionStore() if request.session_id else None
+    context_mgr = ContextManager()
     trace_store = SQLiteTraceStore()
-
-    trimmed_history: List[Dict[str, Any]] = []
-    if session_store and request.session_id:
-        raw_history = session_store.get_history(request.session_id)
-        trimmed_history = context_mgr.trim_history(raw_history)
-
-    try:
-        async with BedrockMantleProvider() as provider:
-            tool_schemas = _prepare_tool_schemas(
-                registry, request, provider, trace_store
-            )
-            allowed_tool_names = _resolve_allowed_tools(
-                registry, request.enabled_tools
-            )
-            agent = AgentLoop(
-                provider=provider,
-                system_prompt=request.system_prompt,
-                max_steps=request.max_steps,
-                tools=tool_schemas,
-                tool_executor=lambda call: registry.execute(
-                    call, allowed_names=allowed_tool_names
-                ),
-                context_manager=context_mgr,
-                security_policy=SecurityPolicy(),
-                tool_risk_lookup=_build_risk_lookup(registry),
-                retry_policy=RetryPolicy(),
-                trace_store=trace_store,
-                session_id=request.session_id,
-            )
-            result = await agent.run(
-                user_input=request.prompt,
-                history=trimmed_history or None,
-                model=request.model,
-                temperature=request.temperature,
-                max_tokens=request.max_tokens,
-            )
-
-            if result.stop_reason == "awaiting_approval":
-                run_id = uuid4().hex
-                approval_store = SQLiteApprovalStore()
-                approval_store.save(
-                    PendingApproval(
-                        run_id=run_id,
-                        session_id=request.session_id,
-                        system_prompt=request.system_prompt,
-                        model=result.model,
-                        max_steps=request.max_steps,
-                        current_step=result.total_steps,
-                        history_offset=len(trimmed_history),
-                        allowed_tools=allowed_tool_names,
-                        enable_mesh=request.enable_mesh,
-                        messages=result.messages,
-                        pending_tool_calls=result.pending_tool_calls,
-                        steps=result.steps,
-                    )
-                )
-                return AgentRunResponse(
-                    answer=result.answer,
-                    stop_reason=result.stop_reason,
-                    total_steps=result.total_steps,
-                    model=result.model,
-                    session_id=request.session_id,
-                    run_id=run_id,
-                    trace_id=result.trace_id,
-                    usage=result.usage,
-                    pending_tool_calls=result.pending_tool_calls,
-                    steps=result.steps,
-                )
-
-            if session_store and request.session_id:
-                new_messages = result.messages[1 + len(trimmed_history) :]
-                session_store.append_messages(request.session_id, new_messages)
-
-            return AgentRunResponse(
-                answer=result.answer,
-                stop_reason=result.stop_reason,
-                total_steps=result.total_steps,
-                model=result.model,
-                session_id=request.session_id,
-                trace_id=result.trace_id,
-                usage=result.usage,
-                steps=result.steps,
-            )
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
-
-
-@router.post("/agent/run/stream")
-async def run_agent_stream(request: AgentRunRequest):
-    """Stream live AgentLoop events (SSE) for real-time monitoring."""
-    registry = create_default_registry()
-    context_mgr = ContextManager(max_history_tokens=request.max_history_tokens)
-    session_store = SQLiteSessionStore() if request.session_id else None
-    trace_store = SQLiteTraceStore()
-
-    trimmed_history: List[Dict[str, Any]] = []
-    if session_store and request.session_id:
-        raw_history = session_store.get_history(request.session_id)
-        trimmed_history = context_mgr.trim_history(raw_history)
 
     async def event_generator():
         queue: asyncio.Queue = asyncio.Queue()
@@ -391,37 +371,53 @@ async def run_agent_stream(request: AgentRunRequest):
             await queue.put(ev)
 
         async with BedrockMantleProvider() as provider:
-            stream_tool_schemas = _prepare_tool_schemas(
-                registry, request, provider, trace_store
+            if pending.enable_mesh:
+                registry.register(
+                    DelegateTaskTool(
+                        provider=provider,
+                        tool_registry=registry,
+                        mesh_registry=create_default_mesh(),
+                        trace_store=trace_store,
+                    )
+                )
+            allowed_tool_names = (
+                pending.allowed_tools
+                if pending.allowed_tools is not None
+                else registry.list_tools()
             )
-            allowed_tool_names = _resolve_allowed_tools(
-                registry, request.enabled_tools
+            tool_schemas = (
+                registry.to_openai_tools(allowed_names=allowed_tool_names) or None
             )
             agent = AgentLoop(
                 provider=provider,
-                system_prompt=request.system_prompt,
-                max_steps=request.max_steps,
-                tools=stream_tool_schemas,
+                system_prompt=pending.system_prompt,
+                workspace_context=pending.workspace_context,
+                memory_context=pending.memory_context,
+                max_steps=pending.max_steps,
+                tools=tool_schemas,
                 tool_executor=lambda call: registry.execute(
-                    call, allowed_names=allowed_tool_names
+                    call, allowed_names=pending.allowed_tools
                 ),
                 context_manager=context_mgr,
                 security_policy=SecurityPolicy(),
                 tool_risk_lookup=_build_risk_lookup(registry),
                 retry_policy=RetryPolicy(),
                 trace_store=trace_store,
-                session_id=request.session_id,
+                session_id=pending.session_id,
                 on_event=_on_event,
+                run_id=run_id,
             )
 
             async def _runner():
                 try:
-                    return await agent.run(
-                        user_input=request.prompt,
-                        history=trimmed_history or None,
-                        model=request.model,
-                        temperature=request.temperature,
-                        max_tokens=request.max_tokens,
+                    return await agent.resume(
+                        messages=pending.messages,
+                        pending_tool_calls=pending.pending_tool_calls,
+                        steps=pending.steps,
+                        current_step=pending.current_step,
+                        approved=decision.approved,
+                        reason=decision.reason,
+                        model=pending.model,
                     )
                 except Exception as exc:
                     await queue.put(
@@ -443,16 +439,386 @@ async def run_agent_stream(request: AgentRunRequest):
             result = await task
             if result is not None:
                 if result.stop_reason == "awaiting_approval":
-                    run_id = uuid4().hex
+                    approval_store.save(
+                        PendingApproval(
+                            run_id=run_id,
+                            session_id=pending.session_id,
+                            system_prompt=pending.system_prompt,
+                            workspace_context=pending.workspace_context,
+                            memory_context=pending.memory_context,
+                            model=result.model,
+                            max_steps=pending.max_steps,
+                            current_step=result.total_steps,
+                            history_offset=pending.history_offset,
+                            allowed_tools=pending.allowed_tools,
+                            enable_mesh=pending.enable_mesh,
+                            messages=result.messages,
+                            pending_tool_calls=result.pending_tool_calls,
+                            steps=result.steps,
+                        )
+                    )
+                else:
+                    approval_store.delete(run_id)
+                    if pending.session_id:
+                        new_messages = result.messages[1 + pending.history_offset :]
+                        SQLiteSessionStore().append_messages(
+                            pending.session_id, new_messages
+                        )
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post(
+    "/agent/run",
+    response_model=AgentRunResponse,
+    dependencies=[Depends(require_auth(Role.ADMIN))],
+)
+async def run_agent(request: AgentRunRequest):
+    """Run a bounded AgentLoop with tools, memory, and HITL security gate."""
+    registry = create_default_registry()
+    context_mgr = ContextManager(max_history_tokens=request.max_history_tokens)
+    session_store = SQLiteSessionStore() if request.session_id else None
+    trace_store = SQLiteTraceStore()
+
+    trimmed_history: List[Dict[str, Any]] = []
+    if session_store and request.session_id:
+        trimmed_history = session_store.get_history(request.session_id)
+
+    run_id = uuid4().hex
+    cancel_event = asyncio.Event()
+    run_manager = get_run_manager()
+
+    try:
+        async with BedrockMantleProvider() as provider:
+            tool_schemas = _prepare_tool_schemas(
+                registry, request, provider, trace_store
+            )
+            allowed_tool_names = _resolve_allowed_tools(
+                registry, request.enabled_tools
+            )
+            agent = AgentLoop(
+                provider=provider,
+                system_prompt=request.system_prompt,
+                workspace_context=request.workspace_context,
+                memory_context=request.memory_context,
+                max_steps=request.max_steps,
+                tools=tool_schemas,
+                tool_executor=lambda call: registry.execute(
+                    call, allowed_names=allowed_tool_names
+                ),
+                context_manager=context_mgr,
+                security_policy=SecurityPolicy(),
+                tool_risk_lookup=_build_risk_lookup(registry),
+                retry_policy=RetryPolicy(),
+                trace_store=trace_store,
+                session_id=request.session_id,
+                run_id=run_id,
+                run_timeout_sec=request.run_timeout_sec,
+                cancel_event=cancel_event,
+            )
+            task = asyncio.create_task(
+                agent.run(
+                    user_input=request.prompt,
+                    history=trimmed_history or None,
+                    model=request.model,
+                    temperature=request.temperature,
+                    max_tokens=request.max_tokens,
+                )
+            )
+            run_manager.register(
+                run_id=run_id,
+                task=task,
+                cancel_event=cancel_event,
+                session_id=request.session_id,
+            )
+            try:
+                result = await task
+            finally:
+                run_manager.unregister(run_id)
+
+            if result.stop_reason == "awaiting_approval":
+                approval_store = SQLiteApprovalStore()
+                approval_store.save(
+                    PendingApproval(
+                        run_id=run_id,
+                        session_id=request.session_id,
+                        system_prompt=request.system_prompt,
+                        workspace_context=request.workspace_context,
+                        memory_context=request.memory_context,
+                        model=result.model,
+                        max_steps=request.max_steps,
+                        current_step=result.total_steps,
+                        history_offset=agent.context_history_count,
+                        allowed_tools=allowed_tool_names,
+                        enable_mesh=request.enable_mesh,
+                        messages=result.messages,
+                        pending_tool_calls=result.pending_tool_calls,
+                        steps=result.steps,
+                    )
+                )
+                return AgentRunResponse(
+                    answer=result.answer,
+                    stop_reason=result.stop_reason,
+                    total_steps=result.total_steps,
+                    model=result.model,
+                    session_id=request.session_id,
+                    run_id=run_id,
+                    trace_id=result.trace_id,
+                    usage=result.usage,
+                    pending_tool_calls=result.pending_tool_calls,
+                    steps=result.steps,
+                )
+
+            if session_store and request.session_id:
+                new_messages = result.messages[1 + agent.context_history_count :]
+                session_store.append_messages(request.session_id, new_messages)
+
+            return AgentRunResponse(
+                answer=result.answer,
+                stop_reason=result.stop_reason,
+                total_steps=result.total_steps,
+                model=result.model,
+                session_id=request.session_id,
+                run_id=run_id,
+                trace_id=result.trace_id,
+                usage=result.usage,
+                steps=result.steps,
+            )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.post(
+    "/agent/approvals/{run_id}/stream",
+    dependencies=[Depends(require_auth(Role.ADMIN))],
+)
+async def resolve_approval_stream(run_id: str, decision: ApprovalDecisionRequest):
+    """Approve or reject a paused agent run and stream live SSE events on resume."""
+    approval_store = SQLiteApprovalStore()
+    pending = approval_store.get(run_id)
+    if pending is None:
+        raise HTTPException(
+            status_code=404, detail=f"Pending approval '{run_id}' not found"
+        )
+
+    registry = create_default_registry()
+    context_mgr = ContextManager()
+    trace_store = SQLiteTraceStore()
+
+    async def event_generator():
+        queue: asyncio.Queue = asyncio.Queue()
+
+        async def _on_event(ev: AgentEvent) -> None:
+            await queue.put(ev)
+
+        async with BedrockMantleProvider() as provider:
+            if pending.enable_mesh:
+                registry.register(
+                    DelegateTaskTool(
+                        provider=provider,
+                        tool_registry=registry,
+                        mesh_registry=create_default_mesh(),
+                        trace_store=trace_store,
+                    )
+                )
+            allowed_tool_names = (
+                pending.allowed_tools
+                if pending.allowed_tools is not None
+                else registry.list_tools()
+            )
+            tool_schemas = (
+                registry.to_openai_tools(allowed_names=allowed_tool_names) or None
+            )
+            agent = AgentLoop(
+                provider=provider,
+                system_prompt=pending.system_prompt,
+                workspace_context=pending.workspace_context,
+                memory_context=pending.memory_context,
+                max_steps=pending.max_steps,
+                tools=tool_schemas,
+                tool_executor=lambda call: registry.execute(
+                    call, allowed_names=pending.allowed_tools
+                ),
+                context_manager=context_mgr,
+                security_policy=SecurityPolicy(),
+                tool_risk_lookup=_build_risk_lookup(registry),
+                retry_policy=RetryPolicy(),
+                trace_store=trace_store,
+                session_id=pending.session_id,
+                on_event=_on_event,
+                run_id=run_id,
+            )
+
+            async def _runner():
+                try:
+                    return await agent.resume(
+                        messages=pending.messages,
+                        pending_tool_calls=pending.pending_tool_calls,
+                        steps=pending.steps,
+                        current_step=pending.current_step,
+                        approved=decision.approved,
+                        reason=decision.reason,
+                        model=pending.model,
+                    )
+                except Exception as exc:
+                    await queue.put(
+                        AgentEvent(
+                            event="error", step_number=0, data={"detail": str(exc)}
+                        )
+                    )
+                    return None
+                finally:
+                    await queue.put(None)
+
+            task = asyncio.create_task(_runner())
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                yield item.to_sse()
+
+            result = await task
+            if result is not None:
+                if result.stop_reason == "awaiting_approval":
+                    approval_store.save(
+                        PendingApproval(
+                            run_id=run_id,
+                            session_id=pending.session_id,
+                            system_prompt=pending.system_prompt,
+                            workspace_context=pending.workspace_context,
+                            memory_context=pending.memory_context,
+                            model=result.model,
+                            max_steps=pending.max_steps,
+                            current_step=result.total_steps,
+                            history_offset=pending.history_offset,
+                            allowed_tools=pending.allowed_tools,
+                            enable_mesh=pending.enable_mesh,
+                            messages=result.messages,
+                            pending_tool_calls=result.pending_tool_calls,
+                            steps=result.steps,
+                        )
+                    )
+                else:
+                    approval_store.delete(run_id)
+                    if pending.session_id:
+                        new_messages = result.messages[1 + pending.history_offset :]
+                        SQLiteSessionStore().append_messages(
+                            pending.session_id, new_messages
+                        )
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post(
+    "/agent/run/stream",
+    dependencies=[Depends(require_auth(Role.ADMIN))],
+)
+async def run_agent_stream(request: AgentRunRequest):
+    """Stream live AgentLoop events (SSE) for real-time monitoring."""
+    registry = create_default_registry()
+    context_mgr = ContextManager(max_history_tokens=request.max_history_tokens)
+    session_store = SQLiteSessionStore() if request.session_id else None
+    trace_store = SQLiteTraceStore()
+
+    trimmed_history: List[Dict[str, Any]] = []
+    if session_store and request.session_id:
+        trimmed_history = session_store.get_history(request.session_id)
+
+    async def event_generator():
+        queue: asyncio.Queue = asyncio.Queue()
+        run_id = uuid4().hex
+        cancel_event = asyncio.Event()
+        run_manager = get_run_manager()
+
+        async def _on_event(ev: AgentEvent) -> None:
+            await queue.put(ev)
+
+        async with BedrockMantleProvider() as provider:
+            stream_tool_schemas = _prepare_tool_schemas(
+                registry, request, provider, trace_store
+            )
+            allowed_tool_names = _resolve_allowed_tools(
+                registry, request.enabled_tools
+            )
+            agent = AgentLoop(
+                provider=provider,
+                system_prompt=request.system_prompt,
+                workspace_context=request.workspace_context,
+                memory_context=request.memory_context,
+                max_steps=request.max_steps,
+                tools=stream_tool_schemas,
+                tool_executor=lambda call: registry.execute(
+                    call, allowed_names=allowed_tool_names
+                ),
+                context_manager=context_mgr,
+                security_policy=SecurityPolicy(),
+                tool_risk_lookup=_build_risk_lookup(registry),
+                retry_policy=RetryPolicy(),
+                trace_store=trace_store,
+                session_id=request.session_id,
+                on_event=_on_event,
+                run_id=run_id,
+                run_timeout_sec=request.run_timeout_sec,
+                cancel_event=cancel_event,
+            )
+
+            async def _runner():
+                try:
+                    return await agent.run(
+                        user_input=request.prompt,
+                        history=trimmed_history or None,
+                        model=request.model,
+                        temperature=request.temperature,
+                        max_tokens=request.max_tokens,
+                    )
+                except Exception as exc:
+                    await queue.put(
+                        AgentEvent(
+                            event="error", step_number=0, data={"detail": str(exc)}
+                        )
+                    )
+                    return None
+                finally:
+                    run_manager.unregister(run_id)
+                    await queue.put(None)
+
+            task = asyncio.create_task(_runner())
+            run_manager.register(
+                run_id=run_id,
+                task=task,
+                cancel_event=cancel_event,
+                session_id=request.session_id,
+            )
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                yield item.to_sse()
+
+            result = await task
+            if result is not None:
+                if result.stop_reason == "awaiting_approval":
                     SQLiteApprovalStore().save(
                         PendingApproval(
                             run_id=run_id,
                             session_id=request.session_id,
                             system_prompt=request.system_prompt,
+                            workspace_context=request.workspace_context,
+                            memory_context=request.memory_context,
                             model=result.model,
                             max_steps=request.max_steps,
                             current_step=result.total_steps,
-                            history_offset=len(trimmed_history),
+                            history_offset=agent.context_history_count,
                             allowed_tools=allowed_tool_names,
                             enable_mesh=request.enable_mesh,
                             messages=result.messages,
@@ -461,7 +827,7 @@ async def run_agent_stream(request: AgentRunRequest):
                         )
                     )
                 elif session_store and request.session_id:
-                    new_messages = result.messages[1 + len(trimmed_history) :]
+                    new_messages = result.messages[1 + agent.context_history_count :]
                     session_store.append_messages(request.session_id, new_messages)
 
     return StreamingResponse(

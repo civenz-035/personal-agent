@@ -16,6 +16,8 @@ class PendingApproval(BaseModel):
     run_id: str
     session_id: Optional[str] = None
     system_prompt: str
+    workspace_context: str = ""
+    memory_context: str = ""
     model: str
     max_steps: int
     current_step: int

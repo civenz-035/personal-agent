@@ -134,6 +134,68 @@ def test_context_manager_caps_tool_output_in_agent_loop():
     assert "output truncated" in tool_obs
 
 
+def test_agent_injects_simulated_workspace_context():
+    """Workspace input is isolated fixture data; no real workspace is read."""
+    workspace_fixture = "Project: Simulated Orion\nPrimary language: Python\nRule: keep API responses stable."
+    provider = MemoryTestProvider(
+        [ProviderResponse(message=ProviderMessage(role="assistant", content="Ready."), model="fixture")]
+    )
+    agent = AgentLoop(provider=provider, workspace_context=workspace_fixture)
+
+    result = asyncio.run(agent.run("What project is this?"))
+
+    assert result.stop_reason == "final_answer"
+    system_message = provider.calls[0][0]["content"]
+    assert "## Workspace context" in system_message
+    assert "Simulated Orion" in system_message
+    assert "keep API responses stable" in system_message
+
+
+def test_workspace_context_obeys_its_token_budget():
+    context = ContextManager(system_budget_tokens=8, memory_budget_tokens=4)
+    prompt = context.assemble_system_prompt(
+        "Core rule", workspace_context="W" * 100, memory="M" * 100
+    )
+
+    assert "Core rule" in prompt
+    assert "Workspace context" not in prompt
+    assert "## Memory" not in prompt
+
+
+def test_agent_summarizes_old_history_before_assembling_context():
+    provider = MemoryTestProvider(
+        [
+            ProviderResponse(
+                message=ProviderMessage(role="assistant", content="The saved preference is concise."),
+                model="fixture",
+            ),
+            ProviderResponse(
+                message=ProviderMessage(role="assistant", content="I will keep it concise."),
+                model="fixture",
+            ),
+        ]
+    )
+    context = ContextManager(max_history_tokens=80, summarize_threshold_tokens=80)
+    history = [
+        {"role": "user", "content": "Please remember my preference: concise answers. " + "old " * 120},
+        {"role": "assistant", "content": "I will remember that preference."},
+        {"role": "user", "content": "A more recent question."},
+        {"role": "assistant", "content": "A recent answer."},
+    ]
+    agent = AgentLoop(provider=provider, context_manager=context)
+
+    result = asyncio.run(agent.run("What style should you use?", history=history))
+
+    assert result.stop_reason == "final_answer"
+    summary_call = provider.calls[0]
+    assert summary_call[0]["role"] == "system"
+    assert "Summarize prior conversation" in summary_call[0]["content"]
+    final_call = provider.calls[1]
+    assert "Earlier conversation" in final_call[0]["content"]
+    assert "The saved preference is concise." in final_call[0]["content"]
+    assert final_call[-1]["content"] == "What style should you use?"
+
+
 def test_multi_turn_agent_loop_with_session_store(tmp_path: Path):
     store = SQLiteSessionStore(db_path=tmp_path / "multi.db")
     ctx = ContextManager(max_history_tokens=4000)

@@ -77,6 +77,10 @@ class RunCommandTool(BaseTool):
             proc.kill()
             await proc.communicate()
             return f"Error: command timed out after {timeout_sec}s: {command}"
+        except asyncio.CancelledError:
+            proc.kill()
+            await proc.communicate()
+            raise
 
         stdout = stdout_b.decode("utf-8", errors="replace").strip()
         stderr = stderr_b.decode("utf-8", errors="replace").strip()

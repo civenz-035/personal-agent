@@ -190,11 +190,25 @@
     updateScrollHint();
   }
 
-  async function api(path, options = {}) {
+  async function api(path, options = {}, _retried = false) {
+    const token = localStorage.getItem("par_api_token") || "";
+    const headers = {
+      "Content-Type": "application/json",
+      ...(options.headers || {}),
+    };
+    if (token) headers.Authorization = `Bearer ${token}`;
+
     const response = await fetch(path, {
-      headers: { "Content-Type": "application/json" },
       ...options,
+      headers,
     });
+    if (response.status === 401 && !_retried) {
+      const entered = window.prompt("Enter Personal Agent API Token:");
+      if (entered && entered.trim()) {
+        localStorage.setItem("par_api_token", entered.trim());
+        return api(path, options, true);
+      }
+    }
     if (!response.ok) {
       let detail = `${response.status} ${response.statusText}`;
       try {
@@ -637,9 +651,11 @@
     const bubble = createAgentBubble();
     setBusy(true);
 
+    const selectedModel = $("#model-select") ? $("#model-select").value : "";
     const payload = {
       prompt,
       session_id: state.sessionId,
+      model: selectedModel || undefined,
       max_steps: Number($("#max-steps").value) || 5,
       temperature: 0.7,
       max_tokens: 4096,
@@ -797,6 +813,44 @@
       $("#tool-list").replaceChildren(
         el("p", "empty", `โหลดเครื่องมือไม่ได้: ${error.message}`)
       );
+    }
+  }
+
+  function renderModels(payload) {
+    const select = $("#model-select");
+    if (!select) return;
+    const models = payload.models || [];
+    const defaultModel = payload.default_model || "";
+    const saved = localStorage.getItem("par_selected_model") || "";
+    select.replaceChildren();
+
+    if (models.length === 0) {
+      const opt = document.createElement("option");
+      opt.value = defaultModel;
+      opt.textContent = defaultModel || "default";
+      select.appendChild(opt);
+      return;
+    }
+
+    for (const item of models) {
+      const opt = document.createElement("option");
+      opt.value = item.id;
+      opt.textContent =
+        item.id === defaultModel ? `${item.id} (ค่าเริ่มต้น)` : item.id;
+      select.appendChild(opt);
+    }
+
+    const target =
+      models.some((m) => m.id === saved) ? saved : defaultModel || models[0].id;
+    select.value = target;
+  }
+
+  async function loadModels() {
+    try {
+      const response = await api("/api/agent/models");
+      renderModels(await response.json());
+    } catch {
+      renderModels({ default_model: "", models: [] });
     }
   }
 
@@ -1041,13 +1095,19 @@
     $("#prompt").addEventListener("input", (event) => autoGrow(event.target));
     $("#new-session").addEventListener("click", newSession);
     $("#refresh-sessions").addEventListener("click", () => loadSessions());
+    const modelSelect = $("#model-select");
+    if (modelSelect) {
+      modelSelect.addEventListener("change", (event) => {
+        localStorage.setItem("par_selected_model", event.target.value);
+      });
+    }
   }
 
   async function init() {
     bind();
     syncBackdrop();
     setStatus("พร้อม", "idle");
-    await Promise.all([loadTools(), loadSessions(), loadApprovals()]);
+    await Promise.all([loadModels(), loadTools(), loadSessions(), loadApprovals()]);
     autoGrow($("#prompt"));
     updateScrollHint();
   }

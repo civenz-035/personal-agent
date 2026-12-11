@@ -72,6 +72,41 @@ class BedrockMantleProvider(BaseProvider):
         response.raise_for_status()
         return response.json()
 
+    _US_EAST_1_PREFIXES = (
+        "anthropic.",
+        "xai.",
+        "openai.gpt-5",
+        "openai.gpt-6",
+        "google.gemma-4",
+    )
+
+    async def list_models(self) -> List[Dict[str, Any]]:
+        """Fetch available models from the proxy's /v1/models endpoint."""
+        client = self._get_client()
+        response = await client.get(
+            f"{self.base_url}/v1/models", headers=self._headers()
+        )
+        response.raise_for_status()
+        raw_items = response.json().get("data") or []
+        models: List[Dict[str, Any]] = []
+        for item in raw_items:
+            model_id = item.get("id")
+            if not model_id:
+                continue
+            models.append(
+                {
+                    "id": model_id,
+                    "owned_by": item.get("owned_by", "system"),
+                    "status": item.get("status", "available"),
+                    "region": (
+                        "us-east-1"
+                        if model_id.startswith(self._US_EAST_1_PREFIXES)
+                        else "default"
+                    ),
+                }
+            )
+        return models
+
     def _build_endpoint(self, model: str) -> str:
         """Build the correct endpoint URL for a model.
 
