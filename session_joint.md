@@ -96,9 +96,9 @@ python -m pytest -q                    # baseline ต้องเขียว
 - **Deploy:** `ssh dice-lab 'cd /mnt/data/projects/personal-agent && ./deploy/deploy_lightsail.sh'`
 - **ปิด session:** ดูหัวข้อถัดไป (ห้ามข้าม)
 
-## ปิด session (Handoff) — 3 นาที
+## ปิด session (Session Summary) — 3 นาที
 
-สั่ง `/handoff` ใน OpenCode (หรือทำมือตามลำดับนี้):
+พิมพ์ **`/session-summary`** ใน OpenCode (หรือทำมือตามลำดับนี้):
 
 1. `python scripts/handoff.py --write --tests` → อัปเดต block วัน/commit/จำนวน test
 2. แก้ 3 หัวข้อเฉพาะเมื่อมีอะไรเปลี่ยน: **สถานะปัจจุบัน**, **ปัญหา/ข้อจำกัด**, **ต้องทำด่วน**
@@ -109,6 +109,8 @@ python -m pytest -q                    # baseline ต้องเขียว
 
 ## Changelog (ใหม่ → เก่า)
 
+- slash command `/session-summary` แทน `/handoff` (ไฟล์ `.opencode/commands/session-summary.md`)
+- `435ad06`, `ebee5fb` handoff ritual + auto facts block (`scripts/handoff.py`)
 - `85cca34` UI จำการตั้งค่า + เปิด session ล่าสุดกลับมาอัตโนมัติ
 - `c16501a` เพิ่ม `AGENTS.md` (กติกาจัดโค้ด) + handoff block
 - `85d1d3f` prompt จากไฟล์ `SOUL.md` / `AGENTS.md` + หน้า Settings

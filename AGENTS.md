@@ -43,7 +43,7 @@ Rules for anyone (human or AI) changing this repo. Keep it boring and predictabl
 2. The changed behaviour is checked in a real browser (console errors = 0).
 3. Docs updated when behaviour or config changes: `README.md`, `session_joint.md`.
 4. Deploy with `./deploy/deploy_lightsail.sh` (it pulls, tests, reinstalls the unit, health-checks).
-5. Close the session with `/handoff` (or `python scripts/handoff.py --write --tests`) so `session_joint.md` matches reality.
+5. Close the session with `/session-summary` (or `python scripts/handoff.py --write --tests`) so `session_joint.md` matches reality.
 
 ## Adding a feature (checklist)
 
