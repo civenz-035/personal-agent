@@ -3,10 +3,11 @@
   "version": "1.0.0",
   "description": "WhatsApp Gateway for Personal-Agent using Baileys",
   "main": "dist/index.js",
+  "type": "module",
   "scripts": {
     "build": "tsc",
     "start": "node dist/index.js",
-    "dev": "ts-node src/index.ts",
+    "dev": "tsx src/index.ts",
     "clean": "rm -rf dist auth_info_baileys"
   },
   "dependencies": {
@@ -19,7 +20,7 @@
     "@types/node": "^20.10.0",
     "@types/qrcode-terminal": "^0.12.2",
     "@types/ws": "^8.5.10",
-    "ts-node": "^10.9.0",
+    "tsx": "^4.7.0",
     "typescript": "^5.3.0"
   },
   "engines": {
