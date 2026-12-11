@@ -16,7 +16,9 @@ import {
 } from '@whiskeysockets/baileys';
 import { Boom } from '@hapi/boom';
 import pino from 'pino';
-import qrcode from 'qrcode-terminal';
+import * as QR from 'qrcode';
+import * as fs from 'fs';
+import * as path from 'path';
 import type { WhatsAppMessage, ConnectionStatus, GatewayConfig } from './types.js';
 
 const logger = pino({
@@ -76,11 +78,25 @@ export class BaileysClient {
       const { connection, lastDisconnect, qr } = update;
 
       if (qr) {
+        // Save QR code as PNG image
+        const qrPath = path.join(process.cwd(), 'qr-code.png');
+        QR.toFile(qrPath, qr, { 
+          width: 400,
+          margin: 2,
+          color: { dark: '#000000', light: '#ffffff' }
+        }, (err: Error | null) => {
+          if (err) {
+            console.error('Failed to save QR code:', err);
+          } else {
+            console.log(`\n✅ QR code saved to: ${qrPath}`);
+            console.log('   Open this file in a browser to scan\n');
+          }
+        });
+        
         console.log('\n========================================');
         console.log('📱 Scan this QR code with WhatsApp:');
+        console.log('   QR code saved to: qr-code.png');
         console.log('========================================\n');
-        qrcode.generate(qr, { small: true });
-        console.log('\n========================================\n');
         
         this.connectionStatus = { connected: false, qrCode: qr };
         this.statusCallback?.(this.connectionStatus);
