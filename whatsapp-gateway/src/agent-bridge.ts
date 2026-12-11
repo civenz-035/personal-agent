@@ -64,8 +64,9 @@ export class AgentBridge {
       console.log(`✅ Agent response: ${reply.substring(0, 100)}...`);
 
       // ChannelGateway already sends the reply via BaileysAdapter (/send).
-      // Only fall back to returning text if adapter delivery failed.
-      if (first?.delivered) {
+      // Only fall back when Python explicitly reports the delivery failed
+      // (delivered === false). A missing key must never trigger a second send.
+      if (first?.delivered !== false) {
         return null;
       }
 

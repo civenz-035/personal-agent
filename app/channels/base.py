@@ -86,6 +86,23 @@ class ChannelGateway:
         session_store = SQLiteSessionStore()
         session_id = inbound.session_id
 
+        async def _send_reply(reply_text: str) -> bool:
+            """Deliver a reply through the adapter.
+
+            Returns True only when the channel accepted the message. Every reply
+            path must report this so the gateway never sends a second copy.
+            """
+            if not reply_text:
+                return False
+            delivery = await self.adapter.send_message(
+                OutboundMessage(
+                    chat_id=inbound.chat_id,
+                    text=reply_text,
+                    reply_to_message_id=inbound.message_id,
+                )
+            )
+            return not (isinstance(delivery, dict) and delivery.get("error"))
+
         policy_store = ChannelPolicyStore()
         policy_store.ensure_defaults()
         decision = policy_store.evaluate(
@@ -97,18 +114,12 @@ class ChannelGateway:
             is_mentioned=inbound.is_mentioned,
         )
         if not decision.allowed:
-            if decision.reply_text:
-                await self.adapter.send_message(
-                    OutboundMessage(
-                        chat_id=inbound.chat_id,
-                        text=decision.reply_text,
-                        reply_to_message_id=inbound.message_id,
-                    )
-                )
+            delivered = await _send_reply(decision.reply_text or "")
             return {
                 "session_id": session_id,
                 "reply": decision.reply_text or "",
                 "stop_reason": "policy_denied",
+                "delivered": delivered,
             }
 
         from app.commands import CommandRegistry
@@ -118,17 +129,12 @@ class ChannelGateway:
         parsed_cmd = CommandRegistry.parse(text)
         if parsed_cmd and parsed_cmd[0] in {"approve", "reject", "policy", "model", "reset"} and not decision.is_owner:
             reply_text = "Permission denied: only the owner can run this command."
-            await self.adapter.send_message(
-                OutboundMessage(
-                    chat_id=inbound.chat_id,
-                    text=reply_text,
-                    reply_to_message_id=inbound.message_id,
-                )
-            )
+            delivered = await _send_reply(reply_text)
             return {
                 "session_id": session_id,
                 "reply": reply_text,
                 "stop_reason": "policy_denied",
+                "delivered": delivered,
             }
 
         session_model = session_store.get_session_model(session_id)
@@ -141,17 +147,12 @@ class ChannelGateway:
         if cmd_result is not None:
             if cmd_result.handled:
                 reply_text = cmd_result.reply_text or ""
-                await self.adapter.send_message(
-                    OutboundMessage(
-                        chat_id=inbound.chat_id,
-                        text=reply_text,
-                        reply_to_message_id=inbound.message_id,
-                    )
-                )
+                delivered = await _send_reply(reply_text)
                 return {
                     "session_id": session_id,
                     "reply": reply_text,
                     "stop_reason": cmd_result.stop_reason,
+                    "delivered": delivered,
                 }
             if cmd_result.expanded_prompt:
                 text = cmd_result.expanded_prompt
@@ -253,14 +254,7 @@ class ChannelGateway:
             session_store.append_messages(session_id, new_messages)
             reply_text = result.answer or "(no response)"
 
-        delivery = await self.adapter.send_message(
-            OutboundMessage(
-                chat_id=inbound.chat_id,
-                text=reply_text,
-                reply_to_message_id=inbound.message_id,
-            )
-        )
-        delivered = not (isinstance(delivery, dict) and delivery.get("error"))
+        delivered = await _send_reply(reply_text)
         return {
             "session_id": session_id,
             "reply": reply_text,
