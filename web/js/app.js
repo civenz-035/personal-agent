@@ -19,6 +19,38 @@
     pendingBubble: null,
   };
 
+  const PREFS_KEY = "par_ui_prefs";
+  const LAST_SESSION_KEY = "par_last_session";
+
+  function readPrefs() {
+    try {
+      const raw = localStorage.getItem(PREFS_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function savePref(key, value) {
+    const prefs = readPrefs();
+    prefs[key] = value;
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  }
+
+  function rememberSession(sessionId) {
+    if (sessionId) localStorage.setItem(LAST_SESSION_KEY, sessionId);
+    else localStorage.removeItem(LAST_SESSION_KEY);
+  }
+
+  function applyPrefs() {
+    const prefs = readPrefs();
+    if (prefs.maxSteps) $("#max-steps").value = prefs.maxSteps;
+    if (typeof prefs.mesh === "boolean") $("#enable-mesh").checked = prefs.mesh;
+    if (window.innerWidth >= 900 && prefs.sidebarOpen === false) {
+      document.body.classList.remove("sidebar-open");
+    }
+  }
+
   // ---------------------------------------------------------------- helpers
 
   function el(tag, className, text) {
@@ -244,11 +276,13 @@
 
   function openSidebar() {
     document.body.classList.add("sidebar-open");
+    if (window.innerWidth >= 900) savePref("sidebarOpen", true);
     syncBackdrop();
   }
 
   function closeSidebar() {
     document.body.classList.remove("sidebar-open");
+    if (window.innerWidth >= 900) savePref("sidebarOpen", false);
     syncBackdrop();
   }
 
@@ -643,6 +677,7 @@
       state.sessionId = `s-${Date.now().toString(36)}`;
       $("#session-id-label").textContent = state.sessionId;
       $("#session-title").textContent = preview(prompt, 44);
+      rememberSession(state.sessionId);
     }
 
     closeMenus();
@@ -718,21 +753,34 @@
     }
   }
 
-  async function openSession(sessionId) {
-    if (state.busy) return;
+  async function openSession(sessionId, silent = false) {
+    if (state.busy) return false;
     try {
       const response = await api(
         `/api/agent/sessions/${encodeURIComponent(sessionId)}`
       );
       const data = await response.json();
       state.sessionId = sessionId;
+      rememberSession(sessionId);
       $("#session-title").textContent = "เซสชันเดิม";
       $("#session-id-label").textContent = sessionId;
       renderHistory(data.messages || []);
       await loadSessions();
       if (window.innerWidth < 900) closeSidebar();
+      return true;
     } catch (error) {
-      setStatus(`เปิดเซสชันไม่ได้: ${error.message}`, "error");
+      if (!silent) setStatus(`เปิดเซสชันไม่ได้: ${error.message}`, "error");
+      return false;
+    }
+  }
+
+  async function restoreLastSession() {
+    const last = localStorage.getItem(LAST_SESSION_KEY);
+    if (!last) return;
+    const opened = await openSession(last, true);
+    if (!opened) {
+      rememberSession(null);
+      setStatus("พร้อม", "idle");
     }
   }
 
@@ -752,6 +800,7 @@
   function newSession() {
     state.sessionId = null;
     state.pendingBubble = null;
+    rememberSession(null);
     $("#session-title").textContent = "แชทใหม่";
     $("#session-id-label").textContent = "ยังไม่ได้ระบุ session";
     $("#chat").replaceChildren(buildWelcome());
@@ -1211,13 +1260,22 @@
         localStorage.setItem("par_selected_model", event.target.value);
       });
     }
+
+    $("#max-steps").addEventListener("change", (event) => {
+      savePref("maxSteps", Number(event.target.value) || 5);
+    });
+    $("#enable-mesh").addEventListener("change", (event) => {
+      savePref("mesh", event.target.checked);
+    });
   }
 
   async function init() {
     bind();
+    applyPrefs();
     syncBackdrop();
     setStatus("พร้อม", "idle");
     await Promise.all([loadModels(), loadTools(), loadSessions(), loadApprovals()]);
+    await restoreLastSession();
     autoGrow($("#prompt"));
     updateScrollHint();
   }

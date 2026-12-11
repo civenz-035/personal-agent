@@ -106,3 +106,11 @@ def _isolated_trace_store(tmp_path):
     from app.observability.tracer import SQLiteTraceStore
 
     return SQLiteTraceStore(db_path=tmp_path / "traces.db")
+
+
+def test_ui_remembers_settings_and_last_session():
+    js = client.get("/ui/js/app.js").text
+    assert "par_ui_prefs" in js
+    assert "par_last_session" in js
+    assert "restoreLastSession" in js
+    assert "savePref" in js
