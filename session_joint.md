@@ -4,8 +4,8 @@
 > ไฟล์นี้คือจุดเริ่มงานของ session ใหม่ — อ่านแล้วทำงานต่อได้เลย ไม่ต้องเดา
 
 <!-- HANDOFF:FACTS:START -->
-> **อัปเดตล่าสุด:** 2026-12-11 17:00 · commit `c16501a` (master)
-> **ไฟล์ค้างแก้:** 2 · **commit ล่าสุด:** docs: add code organization rules for future features
+> **อัปเดตล่าสุด:** 2026-12-11 17:01 · commit `435ad06` (master)
+> **ไฟล์ค้างแก้:** 0 · **commit ล่าสุด:** feat(handoff): session summary ritual with /handoff and auto facts block
 > **tests:** 98 passed
 <!-- HANDOFF:FACTS:END -->
 
