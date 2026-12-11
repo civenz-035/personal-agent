@@ -13,6 +13,7 @@
   "dependencies": {
     "@whiskeysockets/baileys": "^6.6.0",
     "pino": "^8.16.0",
+    "pino-pretty": "^10.3.0",
     "qrcode-terminal": "^0.12.0",
     "ws": "^8.14.0"
   },
