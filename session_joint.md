@@ -4,9 +4,9 @@
 > ไฟล์นี้คือจุดเริ่มงานของ session ใหม่ — อ่านแล้วทำงานต่อได้เลย ไม่ต้องเดา
 
 <!-- HANDOFF:FACTS:START -->
-> **อัปเดตล่าสุด:** 2026-12-11 17:01 · commit `435ad06` (master)
-> **ไฟล์ค้างแก้:** 0 · **commit ล่าสุด:** feat(handoff): session summary ritual with /handoff and auto facts block
-> **tests:** 98 passed
+> **อัปเดตล่าสุด:** 2026-12-11 17:04 · commit `6a926bb` (master)
+> **ไฟล์ค้างแก้:** 0 · **commit ล่าสุด:** feat(commands): rename handoff ritual to /session-summary and cover it with tests
+> **tests:** 102 passed
 <!-- HANDOFF:FACTS:END -->
 
 ## เปิด session ใหม่ ทำ 4 อย่างนี้ (60 วินาที)
