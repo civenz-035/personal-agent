@@ -18,7 +18,7 @@ import type { GatewayConfig, WhatsAppMessage } from './types.js';
 
 // Configuration from environment
 const gatewayConfig: GatewayConfig = {
-  agentWsUrl: process.env.AGENT_WS_URL || 'ws://localhost:8765',
+  agentWsUrl: process.env.AGENT_WS_URL || '',  // Not used, REST only
   agentApiUrl: process.env.AGENT_API_URL || 'http://localhost:8765',
   sessionPath: process.env.SESSION_PATH || './auth_info_baileys',
   allowedSenders: process.env.ALLOWED_SENDERS?.split(',').map(s => s.trim()) || [],
@@ -36,8 +36,8 @@ console.log('========================================\n');
 const baileys = new BaileysClient(gatewayConfig);
 const bridge = new AgentBridge(gatewayConfig);
 
-// Connect to Personal-Agent
-bridge.connect();
+// Skip WebSocket connection (REST API only - Personal-Agent doesn't have WS endpoint for this)
+// bridge.connect();
 
 // Set up message handler
 baileys.setMessageHandler(async (msg: WhatsAppMessage) => {
