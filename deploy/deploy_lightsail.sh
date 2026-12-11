@@ -16,6 +16,9 @@ fi
 
 .venv/bin/pip install --upgrade pip
 .venv/bin/pip install -r requirements.txt
+if [ -f requirements-dev.txt ]; then
+    .venv/bin/pip install -r requirements-dev.txt
+fi
 
 if [ ! -f ".env" ]; then
     cp .env.example .env
