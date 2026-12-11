@@ -8,3 +8,9 @@ data/*
 
 .pytest_cache/
 .coverage
+
+# WhatsApp Gateway
+whatsapp-gateway/node_modules/
+whatsapp-gateway/auth_info_baileys/
+whatsapp-gateway/dist/
+auth_info_baileys/

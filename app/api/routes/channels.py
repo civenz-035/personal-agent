@@ -7,6 +7,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from app.channels import ChannelGateway, OutboundMessage, WhatsAppAdapter
+from app.channels.baileys import BaileysAdapter
 from app.security import Role, require_auth
 
 router = APIRouter()
@@ -22,6 +23,7 @@ class WhatsAppSendRequest(BaseModel):
 async def channels_status() -> Dict[str, Any]:
     """Report configuration status for registered messaging channel adapters."""
     wa = WhatsAppAdapter()
+    baileys = BaileysAdapter()
     return {
         "channels": {
             "whatsapp": {
@@ -30,7 +32,11 @@ async def channels_status() -> Dict[str, Any]:
                 "signature_check_enabled": bool(wa.app_secret),
                 "api_version": wa.api_version,
                 "allowed_senders_count": len(wa.allowed_senders),
-            }
+            },
+            "baileys": {
+                "configured": baileys.is_configured(),
+                "gateway_url": baileys.gateway_url,
+            },
         }
     }
 
@@ -87,6 +93,57 @@ async def send_whatsapp_message(request: WhatsAppSendRequest) -> Dict[str, Any]:
         raise HTTPException(
             status_code=400,
             detail="WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID must be configured.",
+        )
+    result = await adapter.send_message(
+        OutboundMessage(
+            chat_id=request.to,
+            text=request.text,
+            reply_to_message_id=request.reply_to_message_id,
+        )
+    )
+    return result
+
+
+# ============ Baileys WhatsApp Gateway Routes ============
+
+@router.post("/channels/baileys/webhook")
+async def receive_baileys_webhook(request: Request) -> Dict[str, Any]:
+    """Receive incoming WhatsApp messages from Baileys Node.js gateway.
+    
+    This endpoint is called by the Node.js Baileys gateway when
+    a WhatsApp message is received. No authentication required
+    since the gateway is trusted (localhost only).
+    """
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid JSON payload: {exc}") from exc
+
+    adapter = BaileysAdapter()
+    if not adapter.is_configured():
+        raise HTTPException(
+            status_code=400,
+            detail="BAILEYS_GATEWAY_URL must be configured.",
+        )
+
+    gateway = ChannelGateway(adapter=adapter)
+    outcomes = await gateway.handle_webhook(payload)
+    
+    return {
+        "status": "ok",
+        "processed": len(outcomes),
+        "replies": outcomes,
+    }
+
+
+@router.post("/channels/baileys/send")
+async def send_baileys_message(request: WhatsAppSendRequest) -> Dict[str, Any]:
+    """Manually send a WhatsApp message via Baileys gateway."""
+    adapter = BaileysAdapter()
+    if not adapter.is_configured():
+        raise HTTPException(
+            status_code=400,
+            detail="BAILEYS_GATEWAY_URL must be configured.",
         )
     result = await adapter.send_message(
         OutboundMessage(

@@ -130,6 +130,68 @@ The Bedrock Mantle proxy at `100.119.5.0:4098` currently does not validate an in
 - **Observability:** retry policy and SQLite traces record run timing, token usage, tool names, and errors.
 - **Agent mesh:** optional coordinator delegation to read-only researcher and math specialist profiles.
 - **Editable persona:** `SOUL.md` (identity, language, tone) and `AGENTS.md` (working rules) are appended to the system prompt and edited from Settings > "แก้ system prompt" in the UI.
+- **Channel Gateway:** receive and send messages via WhatsApp (Cloud API or Baileys). See below.
+
+## WhatsApp Gateway
+
+Personal-Agent supports WhatsApp integration through two channels:
+
+### Option 1: WhatsApp Cloud API (Official)
+
+Uses Meta's official Business API. Requires:
+- Meta Business account
+- Verified phone number
+- WhatsApp Business app
+
+See `docs/WHATSAPP_SETUP.md` for setup instructions.
+
+### Option 2: Baileys Gateway (Unofficial, Free)
+
+Self-hosted WhatsApp Web connection using [@whiskeysockets/baileys](https://github.com/WhiskeySockets/Baileys).
+
+**Features:**
+- Free - No API costs
+- No Meta Business account required
+- Works with personal WhatsApp number
+- QR code authentication
+
+**Setup:**
+
+```bash
+# 1. Install and start the Node.js gateway
+cd whatsapp-gateway
+npm install
+npm run dev
+
+# 2. Scan QR code with WhatsApp (Settings → Linked Devices)
+
+# 3. Configure Personal-Agent
+# Add to .env:
+BAILEYS_GATEWAY_URL=http://localhost:3001
+```
+
+**How it works:**
+
+```
+WhatsApp → Baileys Gateway (Node.js) → Personal-Agent (Python) → AI Response → Baileys → WhatsApp
+```
+
+**Endpoints:**
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| `POST` | `/api/channels/baileys/webhook` | Receive messages from Baileys gateway |
+| `POST` | `/api/channels/baileys/send` | Send message via Baileys gateway |
+| `GET` | `/api/channels/status` | Check all channel configurations |
+
+**Environment variables:**
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `BAILEYS_GATEWAY_URL` | `http://localhost:3001` | URL of the Node.js Baileys gateway |
+| `BAILEYS_GATEWAY_TOKEN` | unset | Optional auth token for gateway |
+
+**Warning:** Using unofficial WhatsApp API may violate WhatsApp ToS. Use at your own risk.
 
 ## HTTP endpoints
 

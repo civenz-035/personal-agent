@@ -39,6 +39,9 @@ class AppSettings:
     whatsapp_app_secret: Optional[str] = None
     whatsapp_api_version: str = "v21.0"
     whatsapp_allowed_senders: Optional[str] = None
+    # Baileys WhatsApp Gateway
+    baileys_gateway_url: Optional[str] = None
+    baileys_gateway_token: Optional[str] = None
 
     @classmethod
     def from_env(cls) -> "AppSettings":
@@ -81,6 +84,8 @@ class AppSettings:
             whatsapp_app_secret=os.getenv("WHATSAPP_APP_SECRET") or None,
             whatsapp_api_version=os.getenv("WHATSAPP_API_VERSION", "v21.0"),
             whatsapp_allowed_senders=os.getenv("WHATSAPP_ALLOWED_SENDERS") or None,
+            baileys_gateway_url=os.getenv("BAILEYS_GATEWAY_URL") or None,
+            baileys_gateway_token=os.getenv("BAILEYS_GATEWAY_TOKEN") or None,
         )
 
 

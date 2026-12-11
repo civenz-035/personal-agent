@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routes import agent, channels, chat, health, workspace
+from app.api.routes import agent, channels, chat, health, workspace, whatsapp
 from app.config import get_settings, validate_settings
 from app.core.lifecycle import get_run_manager
 from app.core.prompt_files import get_prompt_files
@@ -34,6 +34,7 @@ app.include_router(chat.router, prefix="/api")
 app.include_router(agent.router, prefix="/api")
 app.include_router(workspace.router, prefix="/api")
 app.include_router(channels.router, prefix="/api")
+app.include_router(whatsapp.router)
 
 
 @app.get("/", include_in_schema=False)
