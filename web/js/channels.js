@@ -4,6 +4,7 @@
   const modal = document.getElementById("whatsapp-modal");
   const closeBtn = document.getElementById("wa-close");
   const refreshBtn = document.getElementById("wa-refresh");
+  const resetBtn = document.getElementById("wa-reset");
   const settingsMenu = document.getElementById("settings-menu");
   const settingsBtn = document.getElementById("settings-btn");
 
@@ -91,6 +92,23 @@
   openBtn.addEventListener("click", openModal);
   closeBtn?.addEventListener("click", closeModal);
   refreshBtn?.addEventListener("click", refreshStatus);
+  resetBtn?.addEventListener("click", async () => {
+    badgeEl.textContent = "กำลังสร้าง QR ใหม่...";
+    badgeEl.className = "wa-badge";
+    errorEl.textContent = "";
+    try {
+      const resp = await fetch("/api/channels/baileys/reset", { method: "POST" });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.detail || resp.statusText);
+      }
+      setTimeout(refreshStatus, 1800);
+    } catch (err) {
+      badgeEl.textContent = "รีเซ็ตไม่สำเร็จ";
+      badgeEl.className = "wa-badge is-err";
+      errorEl.textContent = String(err);
+    }
+  });
   modal.addEventListener("click", (ev) => {
     if (ev.target === modal) closeModal();
   });

@@ -298,4 +298,25 @@ export class BaileysClient {
       this.statusCallback?.(this.connectionStatus);
     }
   }
+
+  /**
+   * Clear auth session and restart to generate a fresh QR code
+   */
+  async resetSession(): Promise<void> {
+    try {
+      this.socket?.end(undefined);
+    } catch {
+      // Ignore close errors during reset
+    }
+    this.socket = null;
+    this.connectionStatus = { connected: false };
+    try {
+      if (fs.existsSync(this.config.sessionPath)) {
+        fs.rmSync(this.config.sessionPath, { recursive: true, force: true });
+      }
+    } catch (err) {
+      console.error('Failed to clear session path:', err);
+    }
+    await this.start();
+  }
 }

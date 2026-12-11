@@ -88,6 +88,29 @@ async def get_baileys_status() -> Dict[str, Any]:
         }
 
 
+@router.post("/channels/baileys/reset", dependencies=[Depends(require_auth(Role.ADMIN))])
+async def reset_baileys_session() -> Dict[str, Any]:
+    """Clear stale Baileys auth state and request a fresh QR code."""
+    adapter = BaileysAdapter()
+    if not adapter.is_configured():
+        raise HTTPException(
+            status_code=400,
+            detail="BAILEYS_GATEWAY_URL must be configured.",
+        )
+
+    headers: Dict[str, str] = {}
+    if adapter.gateway_token:
+        headers["Authorization"] = f"Bearer {adapter.gateway_token}"
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(f"{adapter.gateway_url}/reset", headers=headers)
+            resp.raise_for_status()
+            return resp.json()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
 @router.post("/channels/baileys/send")
 async def send_baileys_message(request: WhatsAppSendRequest) -> Dict[str, Any]:
     """Manually send a WhatsApp message via Baileys gateway."""

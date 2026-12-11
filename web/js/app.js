@@ -44,7 +44,9 @@
 
   function applyPrefs() {
     const prefs = readPrefs();
-    if (prefs.maxSteps) $("#max-steps").value = prefs.maxSteps;
+    if (prefs.maxSteps) {
+      $("#max-steps").value = Math.min(20, Math.max(1, Number(prefs.maxSteps) || 5));
+    }
     if (typeof prefs.mesh === "boolean") $("#enable-mesh").checked = prefs.mesh;
     if (window.innerWidth >= 900 && prefs.sidebarOpen === false) {
       document.body.classList.remove("sidebar-open");
@@ -697,7 +699,7 @@
       session_id: state.sessionId,
       workspace_context: window.PARComposer.getWorkspaceContext(),
       model: selectedModel || undefined,
-      max_steps: Number($("#max-steps").value) || 5,
+      max_steps: Math.min(20, Math.max(1, Number($("#max-steps").value) || 5)),
       temperature: 0.7,
       max_tokens: 4096,
       enable_mesh: $("#enable-mesh").checked,
@@ -1233,7 +1235,9 @@
       if (event.target === $("#prompt-modal")) closePromptModal();
     });
     $("#max-steps").addEventListener("change", (event) => {
-      savePref("maxSteps", Number(event.target.value) || 5);
+      const clamped = Math.min(20, Math.max(1, Number(event.target.value) || 5));
+      event.target.value = clamped;
+      savePref("maxSteps", clamped);
     });
     $("#enable-mesh").addEventListener("change", (event) => {
       savePref("mesh", event.target.checked);
