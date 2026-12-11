@@ -133,3 +133,10 @@ class BaileysAdapter(ChannelAdapter):
     def is_configured(self) -> bool:
         """Check if Baileys gateway is configured."""
         return bool(self.gateway_url)
+
+    def status(self) -> Dict[str, Any]:
+        """Return non-sensitive Baileys adapter configuration status."""
+        return {
+            "configured": self.is_configured(),
+            "gateway_url": self.gateway_url,
+        }

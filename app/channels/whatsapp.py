@@ -63,6 +63,15 @@ class WhatsAppAdapter(ChannelAdapter):
     def is_configured(self) -> bool:
         return bool(self.access_token and self.phone_number_id)
 
+    def status(self) -> Dict[str, Any]:
+        return {
+            "configured": self.is_configured(),
+            "verify_token_set": bool(self.verify_token),
+            "signature_check_enabled": bool(self.app_secret),
+            "api_version": self.api_version,
+            "allowed_senders_count": len(self.allowed_senders),
+        }
+
     def verify_webhook(
         self,
         mode: Optional[str],

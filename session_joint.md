@@ -4,9 +4,9 @@
 > ไฟล์นี้คือจุดเริ่มงานของ session ใหม่ — อ่านแล้วทำงานต่อได้เลย ไม่ต้องเดา
 
 <!-- HANDOFF:FACTS:START -->
-> **อัปเดตล่าสุด:** 2026-12-12 01:53 · commit `f3b2c64` (master)
-> **ไฟล์ค้างแก้:** 2 · **commit ล่าสุด:** fix: skip protocolMessage to prevent double response
-> **tests:** 123 passed
+> **อัปเดตล่าสุด:** 2026-12-12 03:16 · commit `f360771` (master)
+> **ไฟล์ค้างแก้:** 29 · **commit ล่าสุด:** docs: session summary 2026-12-12
+> **tests:** 136 passed
 <!-- HANDOFF:FACTS:END -->
 
 ## เปิด session ใหม่ ทำ 4 อย่างนี้ (60 วินาที)
@@ -26,11 +26,12 @@ python -m pytest -q                    # baseline ต้องเขียว
 ## สถานะปัจจุบัน (เสร็จแล้ว)
 
 - **Core:** M0–M16 ครบ — AgentLoop, tools, memory (short/long), skills, mesh, HITL approval, traces, lifecycle/cancel, streaming
-- **ช่องทาง:** Web UI + WhatsApp Channel Gateway (`app/channels/`) — รองรับทั้ง WhatsApp Cloud API (Official) และ Baileys (Unofficial)
-- **WhatsApp Gateway:** Node.js gateway (`whatsapp-gateway/`) รันบน dice-lab ด้วย systemd, Auto-start เมื่อ boot, เบอร์ 66918758443
-- **WhatsApp Double Response Fix:** Filter protocolMessage ไม่ให้ส่งไปให้ Agent
-- **Persona:** `SOUL.md` + `AGENTS.md` ใน `data/prompts/` แก้จาก UI ได้ (hot reload, เพดาน 8,000 ตัวอักษร)
-- **UI:** ธีมเทา OpenCode, ไม่มี page scroll, stream token, markdown, approval drawer, composer มี `+` แนบไฟล์ workspace (ส่งเป็น `workspace_context`) + model picker ในตัว, prompt editor
+- **ช่องทาง:** Web UI + Modular Channel Gateway (`app/channels/` + `ChannelRegistry`) — แยก route รายแพลตฟอร์ม (`channels_whatsapp.py`, `channels_baileys.py`) พร้อมรองรับ Discord / Telegram ต่อได้ทันที
+- **Channel Policies:** `data/channel_policies.yaml` (`ChannelPolicyStore`, hot-reload) คุม `dm_policy` / `group_policy` / `guest_read_only` (non-owner จำกัดเฉพาะ `READ_ONLY` tools) + ตั้งค่าผ่าน `/policy` ได้
+- **Slash Commands:** `app/commands/` (`CommandRegistry`, Single Source of Truth ทั้ง Web UI และทุก Channel) — คำสั่งระบบ (`/help <หมวดหมู่>`, `/status`, `/clear`, `/approve`, `/reject`, `/policy`) + workflow templates ใน `data/commands/*.md` (`git-update.md`, `handoffs.md`)
+- **WhatsApp Gateway:** Node.js gateway (`whatsapp-gateway/`) รันบน dice-lab ด้วย systemd, Auto-start เมื่อ boot, เบอร์ 66918758443, ส่ง `typing...` ระหว่างรอตอบ, รองรับ `GATEWAY_TOKEN` / `BAILEYS_GATEWAY_TOKEN`
+- **Persona:** `SOUL.md` + `AGENTS.md` ใน `data/prompts/` แก้จาก UI ได้ (hot reload, เพดาน 8,000 ตัวอักษร) และเชื่อมเข้า `ChannelGateway` แล้ว
+- **UI:** ธีมเทา OpenCode, ไม่มี page scroll, stream token, markdown, approval drawer, composer มี `+` แนบไฟล์ workspace + model picker, prompt editor, หน้าสถานะ WhatsApp / QR & ทดสอบส่งใน Settings (`web/js/channels.js`)
 - **ความจำฝั่ง UI:** เปิดกลับมาที่ session ล่าสุด + จำ model / step / mesh / sidebar (`localStorage`)
 - **Deploy:** `dice-lab` (LightSail) รันด้วย systemd, deploy คำสั่งเดียว — Windows กับ dice-lab ใช้โค้ดชุดเดียวกันแล้ว (123 tests ผ่านทั้งคู่)
 
@@ -68,7 +69,7 @@ python -m pytest -q                    # baseline ต้องเขียว
 4. Composer: เปลี่ยนจากการพิมพ์ path เป็นตัวเลือกไฟล์ (list จาก workspace) + drag & drop
 5. หน้า Settings: จัดการ token, ดู path/DB, health ของ proxy
 6. Auth แบบจริงจัง (ถ้าจะเปิดนอก tailnet)
-7. WhatsApp: หน้าตั้งค่า channel จาก UI
+7. เพิ่ม Discord / Telegram adapter ใน `app/channels/` (โครงสร้าง `ChannelRegistry` + `ChannelPolicyStore` พร้อมแล้ว)
 
 ## แผนที่ไฟล์สำคัญ
 
@@ -115,6 +116,7 @@ python -m pytest -q                    # baseline ต้องเขียว
 
 ## Changelog (ใหม่ → เก่า)
 
+- *(pending commit)* feat: slash commands (`app/commands/`), channel policies (`data/channel_policies.yaml` + `/policy`), modular `ChannelRegistry`, WhatsApp typing/auth + Settings QR UI (`web/js/channels.js`)
 - `f3b2c64` fix: skip protocolMessage to prevent double response
 - `5bc9687` fix: save WhatsApp QR code as PNG file for easier scanning
 - `05eaac8` WhatsApp Gateway: ลบ WebSocket, ใช้ REST API only (`whatsapp-gateway/src/agent-bridge.ts`)

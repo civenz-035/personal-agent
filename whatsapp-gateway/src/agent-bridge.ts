@@ -40,11 +40,16 @@ export class AgentBridge {
     console.log(`\n🚀 Sending to Agent: ${msg.text.substring(0, 50)}...`);
 
     try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (this.config.gatewayToken) {
+        headers['Authorization'] = `Bearer ${this.config.gatewayToken}`;
+      }
+
       const response = await fetch(apiUrl, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers,
         body: JSON.stringify(payload),
       });
 

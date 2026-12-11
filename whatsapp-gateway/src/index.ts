@@ -20,6 +20,7 @@ const config: GatewayConfig = {
   sessionPath: process.env.SESSION_PATH || './auth_info_baileys',
   allowedSenders: process.env.ALLOWED_SENDERS?.split(',').map(s => s.trim()) || [],
   ownerNumber: process.env.OWNER_NUMBER,
+  gatewayToken: process.env.GATEWAY_TOKEN || process.env.BAILEYS_GATEWAY_TOKEN,
 };
 
 // HTTP server port for this gateway
@@ -41,6 +42,7 @@ baileys.setMessageHandler(async (msg: WhatsAppMessage) => {
   console.log(`\n📩 Processing message from ${msg.from}`);
   
   try {
+    await baileys.setTyping(msg.from, true);
     // Send to Agent and get response
     const response = await bridge.processMessage(msg);
     
@@ -69,6 +71,8 @@ baileys.setMessageHandler(async (msg: WhatsAppMessage) => {
     } catch (sendError) {
       console.error('❌ Failed to send error message:', sendError);
     }
+  } finally {
+    await baileys.setTyping(msg.from, false);
   }
 });
 
@@ -116,8 +120,20 @@ const httpServer = createServer(async (req: IncomingMessage, res: ServerResponse
     return;
   }
 
+  // Auth helper for protected endpoints (/send, /status)
+  const isAuthorized = (): boolean => {
+    if (!config.gatewayToken) return true;
+    const auth = req.headers['authorization'] || '';
+    return auth === `Bearer ${config.gatewayToken}`;
+  };
+
   // Send message endpoint (called by Personal-Agent's BaileysAdapter)
   if (url === '/send' && method === 'POST') {
+    if (!isAuthorized()) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Unauthorized' }));
+      return;
+    }
     let body = '';
     req.on('data', chunk => body += chunk.toString());
     req.on('end', async () => {
@@ -149,6 +165,11 @@ const httpServer = createServer(async (req: IncomingMessage, res: ServerResponse
 
   // Status endpoint
   if (url === '/status' && method === 'GET') {
+    if (!isAuthorized()) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Unauthorized' }));
+      return;
+    }
     const status = baileys.getStatus();
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(status));

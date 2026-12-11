@@ -95,6 +95,9 @@
               <button id="prompt-open" class="dropdown-action" type="button">
                 แก้ system prompt (SOUL / AGENTS)
               </button>
+              <button id="whatsapp-open" class="dropdown-action" type="button">
+                สถานะ WhatsApp / QR
+              </button>
             </div>
           </div>
         </div>
@@ -217,7 +220,51 @@
       </div>
     </div>
 
+    <div class="modal" id="whatsapp-modal" hidden>
+      <div class="modal-card wa-modal-card" role="dialog" aria-modal="true" aria-labelledby="wa-title">
+        <div class="modal-head">
+          <div>
+            <h2 id="wa-title">WhatsApp Gateway (Baileys)</h2>
+            <p class="muted tiny">ตรวจสถานะการเชื่อมต่อ สแกน QR Code และทดสอบส่งข้อความ</p>
+          </div>
+          <button id="wa-close" class="icon-btn ghost" type="button" title="ปิด">✕</button>
+        </div>
+        <div class="wa-panel">
+          <div class="wa-status-row">
+            <span id="wa-badge" class="wa-badge">กำลังตรวจสอบ...</span>
+            <span id="wa-phone" class="muted tiny"></span>
+          </div>
+          <p id="wa-gateway-url" class="muted tiny"></p>
+          <div id="wa-qr-wrap" class="wa-qr-box" hidden>
+            <p class="tiny">สแกน QR Code นี้ด้วย WhatsApp → Linked Devices</p>
+            <img id="wa-qr-img" alt="WhatsApp QR Code" />
+          </div>
+          <form id="wa-test-form" class="wa-test-form">
+            <label class="field">
+              <span>ส่งข้อความทดสอบ (เบอร์/JID เช่น 66812345678)</span>
+              <input id="wa-to" type="text" placeholder="66812345678" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>ข้อความ</span>
+              <input id="wa-text" type="text" placeholder="สวัสดีจาก Personal Agent" autocomplete="off" />
+            </label>
+            <div class="wa-test-actions">
+              <span id="wa-send-meta" class="muted tiny"></span>
+              <button id="wa-send-btn" class="chip-btn btn-primary" type="submit">ส่งทดสอบ</button>
+            </div>
+          </form>
+        </div>
+        <div class="modal-foot">
+          <span id="wa-error" class="muted tiny"></span>
+          <div class="modal-actions">
+            <button id="wa-refresh" class="chip-btn" type="button">รีเฟรชสถานะ</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <script src="/ui/js/composer.js"></script>
+    <script src="/ui/js/channels.js"></script>
     <script src="/ui/js/app.js"></script>
   </body>
 </html>

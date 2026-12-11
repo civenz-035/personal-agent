@@ -1588,3 +1588,82 @@ body.approvals-open .drawer {
     border: none;
   }
 }
+
+.wa-modal-card {
+  width: min(560px, 100%);
+  height: auto;
+  max-height: 86vh;
+}
+
+.wa-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px;
+  overflow-y: auto;
+}
+
+.wa-status-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.wa-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--surface-2, #2a2b2f);
+  color: var(--text, #e6e7ea);
+}
+
+.wa-badge.is-ok {
+  background: rgba(52, 211, 153, 0.16);
+  color: #6ee7b7;
+}
+
+.wa-badge.is-warn {
+  background: rgba(251, 191, 36, 0.16);
+  color: #fcd34d;
+}
+
+.wa-badge.is-err {
+  background: rgba(248, 113, 113, 0.16);
+  color: #fca5a5;
+}
+
+.wa-qr-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #111827;
+}
+
+.wa-qr-box img {
+  width: 220px;
+  height: 220px;
+  object-fit: contain;
+}
+
+.wa-test-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border, #2e3035);
+}
+
+.wa-test-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}

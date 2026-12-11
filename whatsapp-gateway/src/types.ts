@@ -36,11 +36,14 @@ export interface GatewayConfig {
   allowedSenders: string[];
   /** Owner's WhatsApp number (highest priority) */
   ownerNumber?: string;
+  /** Shared bearer token for gateway <-> personal-agent auth */
+  gatewayToken?: string;
 }
 
 export interface ConnectionStatus {
   connected: boolean;
   qrCode?: string;
+  qrDataUrl?: string;
   phoneNumber?: string;
   error?: string;
 }

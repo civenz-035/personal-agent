@@ -5,7 +5,10 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
+from app.channels.policies import ChannelPolicyStore
+from app.commands import CommandRegistry
 from app.core import AgentLoop, DEFAULT_SYSTEM_PROMPT
+from app.core.prompt_files import PromptFiles
 from app.memory import ContextManager, SQLiteMemoryStore, SQLiteSessionStore
 from app.observability import RetryPolicy, SQLiteTraceStore
 from app.providers.bedrock_mantle import BedrockMantleProvider
@@ -23,6 +26,9 @@ class InboundMessage(BaseModel):
     text: str
     message_id: Optional[str] = None
     sender_name: Optional[str] = None
+    is_group: bool = False
+    group_id: Optional[str] = None
+    is_mentioned: bool = False
     metadata: Dict[str, Any] = Field(default_factory=dict)
 
     @property
@@ -53,6 +59,14 @@ class ChannelAdapter(ABC):
         """Send an OutboundMessage back to the channel."""
         raise NotImplementedError
 
+    def is_configured(self) -> bool:
+        """Whether this channel adapter has required configuration."""
+        return False
+
+    def status(self) -> Dict[str, Any]:
+        """Return non-sensitive configuration status for this channel."""
+        return {"configured": self.is_configured()}
+
 
 class ChannelGateway:
     """Routes InboundMessages through AgentLoop and sends replies via ChannelAdapter."""
@@ -73,9 +87,36 @@ class ChannelGateway:
         session_store = SQLiteSessionStore()
         session_id = inbound.session_id
 
-        if text.lower() in {"/clear", "/new", "/reset"}:
-            session_store.clear_session(session_id)
-            reply_text = "Session cleared. Starting a fresh conversation."
+        policy_store = ChannelPolicyStore()
+        policy_store.ensure_defaults()
+        decision = policy_store.evaluate(
+            channel=inbound.channel,
+            sender_id=inbound.sender_id,
+            text=text,
+            is_group=inbound.is_group,
+            group_id=inbound.group_id,
+            is_mentioned=inbound.is_mentioned,
+        )
+        if not decision.allowed:
+            if decision.reply_text:
+                await self.adapter.send_message(
+                    OutboundMessage(
+                        chat_id=inbound.chat_id,
+                        text=decision.reply_text,
+                        reply_to_message_id=inbound.message_id,
+                    )
+                )
+            return {
+                "session_id": session_id,
+                "reply": decision.reply_text or "",
+                "stop_reason": "policy_denied",
+            }
+
+        cmd_registry = CommandRegistry()
+        cmd_registry.ensure_defaults()
+        parsed_cmd = CommandRegistry.parse(text)
+        if parsed_cmd and parsed_cmd[0] in {"approve", "reject", "policy"} and not decision.is_owner:
+            reply_text = "Permission denied: only the owner can run this command."
             await self.adapter.send_message(
                 OutboundMessage(
                     chat_id=inbound.chat_id,
@@ -83,7 +124,34 @@ class ChannelGateway:
                     reply_to_message_id=inbound.message_id,
                 )
             )
-            return {"session_id": session_id, "reply": reply_text, "stop_reason": "command"}
+            return {
+                "session_id": session_id,
+                "reply": reply_text,
+                "stop_reason": "policy_denied",
+            }
+
+        cmd_result = await cmd_registry.dispatch(
+            text=text,
+            session_id=session_id,
+            channel_name=self.adapter.channel_name,
+        )
+        if cmd_result is not None:
+            if cmd_result.handled:
+                reply_text = cmd_result.reply_text or ""
+                await self.adapter.send_message(
+                    OutboundMessage(
+                        chat_id=inbound.chat_id,
+                        text=reply_text,
+                        reply_to_message_id=inbound.message_id,
+                    )
+                )
+                return {
+                    "session_id": session_id,
+                    "reply": reply_text,
+                    "stop_reason": cmd_result.stop_reason,
+                }
+            if cmd_result.expanded_prompt:
+                text = cmd_result.expanded_prompt
 
         memory_store = SQLiteMemoryStore()
         skill_registry = SkillRegistry()
@@ -105,16 +173,40 @@ class ChannelGateway:
             tool = registry.get(tool_name)
             return tool.risk_level if tool is not None else RiskLevel.READ_ONLY
 
+        effective_system_prompt = self.system_prompt
+        all_tools = registry.to_openai_tools() or []
+        allowed_tool_names: Optional[List[str]] = None
+        if decision.read_only_only:
+            allowed_tool_names = [
+                name
+                for name in registry.list_tools()
+                if _risk_lookup(name) == RiskLevel.READ_ONLY
+            ]
+            allowed_set = set(allowed_tool_names)
+            all_tools = [
+                t for t in all_tools if t.get("function", {}).get("name") in allowed_set
+            ]
+            effective_system_prompt = (
+                f"{self.system_prompt}\n\n"
+                "[Channel Policy] Current sender is a non-owner guest. "
+                "Only read-only tools are enabled; do not reveal private files or secrets."
+            )
+
+        prompt_files = PromptFiles()
+
         try:
             async with BedrockMantleProvider() as provider:
                 agent = AgentLoop(
                     provider=provider,
-                    system_prompt=self.system_prompt,
+                    system_prompt=effective_system_prompt,
+                    prompt_files=prompt_files,
                     memory_context=memory_context,
                     skills_context=skills_context,
                     max_steps=self.max_steps,
-                    tools=registry.to_openai_tools() or None,
-                    tool_executor=registry.execute,
+                    tools=all_tools or None,
+                    tool_executor=lambda call: registry.execute(
+                        call, allowed_names=allowed_tool_names
+                    ),
                     context_manager=ContextManager(),
                     security_policy=SecurityPolicy(),
                     tool_risk_lookup=_risk_lookup,
@@ -149,8 +241,8 @@ class ChannelGateway:
                 )
             )
             reply_text = (
-                f"Action requires approval ({pending_names}). "
-                f"Review run_id '{approval_id}' in the Web UI."
+                f"Action requires approval ({pending_names}).\n"
+                f"Reply `/approve` or `/reject` (run_id: `{approval_id}`), or review in the Web UI."
             )
         else:
             new_messages = result.messages[1 + agent.context_history_count :]

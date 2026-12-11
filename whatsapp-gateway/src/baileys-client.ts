@@ -93,12 +93,23 @@ export class BaileysClient {
           }
         });
         
+        let qrDataUrl: string | undefined;
+        try {
+          qrDataUrl = await QR.toDataURL(qr, {
+            width: 320,
+            margin: 2,
+            color: { dark: '#000000', light: '#ffffff' },
+          });
+        } catch (err) {
+          console.error('Failed to generate QR data URL:', err);
+        }
+
         console.log('\n========================================');
         console.log('📱 Scan this QR code with WhatsApp:');
         console.log('   QR code saved to: qr-code.png');
         console.log('========================================\n');
         
-        this.connectionStatus = { connected: false, qrCode: qr };
+        this.connectionStatus = { connected: false, qrCode: qr, qrDataUrl };
         this.statusCallback?.(this.connectionStatus);
       }
 
@@ -218,6 +229,19 @@ export class BaileysClient {
     }
 
     return true;
+  }
+
+  /**
+   * Send typing/paused presence indicator to a chat
+   */
+  async setTyping(to: string, typing: boolean): Promise<void> {
+    if (!this.socket) return;
+    const recipient = to.includes('@') ? to : `${to}@s.whatsapp.net`;
+    try {
+      await this.socket.sendPresenceUpdate(typing ? 'composing' : 'paused', recipient);
+    } catch {
+      // Presence updates are best-effort; ignore transient socket errors
+    }
   }
 
   /**

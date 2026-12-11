@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from app.commands import CommandRegistry
 from app.config import AppSettings
 from app.core import AgentLoop, DEFAULT_SYSTEM_PROMPT, get_run_manager
 from app.core.types import AgentEvent, AgentStep
@@ -809,6 +810,25 @@ async def resolve_approval_stream(run_id: str, decision: ApprovalDecisionRequest
 )
 async def run_agent(request: AgentRunRequest):
     """Run a bounded AgentLoop with tools, memory, and HITL security gate."""
+    effective_prompt = request.prompt
+    cmd_res = await CommandRegistry().dispatch(
+        text=request.prompt,
+        session_id=request.session_id or "web:default",
+        channel_name="web",
+    )
+    if cmd_res is not None:
+        if cmd_res.handled:
+            return AgentRunResponse(
+                answer=cmd_res.reply_text or "",
+                stop_reason=cmd_res.stop_reason,
+                total_steps=0,
+                model=request.model or "command",
+                session_id=request.session_id,
+                steps=[],
+            )
+        if cmd_res.expanded_prompt:
+            effective_prompt = cmd_res.expanded_prompt
+
     memory_store = SQLiteMemoryStore()
     skill_registry = SkillRegistry()
     registry, mcp_manager = await _prepare_runtime_registry(
@@ -820,9 +840,9 @@ async def run_agent(request: AgentRunRequest):
     session_store = SQLiteSessionStore() if request.session_id else None
     trace_store = SQLiteTraceStore()
     effective_memory_context = _build_memory_context(
-        request.prompt, request.memory_context, memory_store
+        effective_prompt, request.memory_context, memory_store
     )
-    skills_context = skill_registry.format_index_for_context(prompt=request.prompt)
+    skills_context = skill_registry.format_index_for_context(prompt=effective_prompt)
 
     trimmed_history: List[Dict[str, Any]] = []
     if session_store and request.session_id:
@@ -863,7 +883,7 @@ async def run_agent(request: AgentRunRequest):
             )
             task = asyncio.create_task(
                 agent.run(
-                    user_input=request.prompt,
+                    user_input=effective_prompt,
                     history=trimmed_history or None,
                     model=request.model,
                     temperature=request.temperature,
@@ -1067,6 +1087,35 @@ async def resolve_approval_stream(run_id: str, decision: ApprovalDecisionRequest
 )
 async def run_agent_stream(request: AgentRunRequest):
     """Stream live AgentLoop events (SSE) for real-time monitoring."""
+    effective_prompt = request.prompt
+    cmd_res = await CommandRegistry().dispatch(
+        text=request.prompt,
+        session_id=request.session_id or "web:default",
+        channel_name="web",
+    )
+    if cmd_res is not None:
+        if cmd_res.handled:
+            async def _cmd_stream():
+                yield AgentEvent(
+                    event="final_answer",
+                    step_number=0,
+                    data={
+                        "answer": cmd_res.reply_text or "",
+                        "stop_reason": cmd_res.stop_reason,
+                        "total_steps": 0,
+                        "model": request.model or "command",
+                        "usage": {},
+                    },
+                ).to_sse()
+
+            return StreamingResponse(
+                _cmd_stream(),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
+        if cmd_res.expanded_prompt:
+            effective_prompt = cmd_res.expanded_prompt
+
     memory_store = SQLiteMemoryStore()
     skill_registry = SkillRegistry()
     registry, mcp_manager = await _prepare_runtime_registry(
@@ -1078,9 +1127,9 @@ async def run_agent_stream(request: AgentRunRequest):
     session_store = SQLiteSessionStore() if request.session_id else None
     trace_store = SQLiteTraceStore()
     effective_memory_context = _build_memory_context(
-        request.prompt, request.memory_context, memory_store
+        effective_prompt, request.memory_context, memory_store
     )
-    skills_context = skill_registry.format_index_for_context(prompt=request.prompt)
+    skills_context = skill_registry.format_index_for_context(prompt=effective_prompt)
 
     trimmed_history: List[Dict[str, Any]] = []
     if session_store and request.session_id:
@@ -1145,7 +1194,7 @@ async def run_agent_stream(request: AgentRunRequest):
             async def _runner():
                 try:
                     return await agent.run(
-                        user_input=request.prompt,
+                        user_input=effective_prompt,
                         history=trimmed_history or None,
                         model=request.model,
                         temperature=request.temperature,

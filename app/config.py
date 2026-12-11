@@ -24,6 +24,7 @@ class AppSettings:
     model_timeout_sec: float
     workspace_root: Path
     skills_dir: Path
+    commands_dir: Path
     plugins_dir: Path
     mcp_servers_path: Path
     sessions_db_path: Path
@@ -31,6 +32,7 @@ class AppSettings:
     approvals_db_path: Path
     traces_db_path: Path
     prompts_dir: Path
+    channel_policies_path: Path
     api_auth_token: Optional[str] = None
     api_readonly_token: Optional[str] = None
     whatsapp_verify_token: Optional[str] = None
@@ -61,6 +63,7 @@ class AppSettings:
             model_timeout_sec=float(os.getenv("MODEL_TIMEOUT_SEC", "300")),
             workspace_root=_env_path("WORKSPACE_ROOT", "."),
             skills_dir=_env_path("SKILLS_DIR", "skills"),
+            commands_dir=_env_path("COMMANDS_DIR", "data/commands"),
             plugins_dir=_env_path("PLUGINS_DIR", "plugins"),
             mcp_servers_path=Path(
                 os.getenv("MCP_SERVERS_PATH", "data/mcp_servers.json")
@@ -76,6 +79,9 @@ class AppSettings:
             ),
             traces_db_path=Path(os.getenv("TRACES_DB_PATH", "data/traces.db")),
             prompts_dir=Path(os.getenv("PROMPTS_DIR", "data/prompts")).resolve(),
+            channel_policies_path=_env_path(
+                "CHANNEL_POLICIES_PATH", "data/channel_policies.yaml"
+            ),
             api_auth_token=os.getenv("PAR_API_TOKEN") or None,
             api_readonly_token=os.getenv("PAR_READONLY_TOKEN") or None,
             whatsapp_verify_token=os.getenv("WHATSAPP_VERIFY_TOKEN") or None,
