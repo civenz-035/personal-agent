@@ -8,17 +8,14 @@
  *   npm start         # Run compiled version
  */
 
-import { config } from 'dotenv';
-config(); // Load .env file
-
 import { createServer, type IncomingMessage, type ServerResponse } from 'http';
 import { BaileysClient } from './baileys-client.js';
 import { AgentBridge } from './agent-bridge.js';
 import type { GatewayConfig, WhatsAppMessage } from './types.js';
 
 // Configuration from environment
-const gatewayConfig: GatewayConfig = {
-  agentWsUrl: process.env.AGENT_WS_URL || '',  // Not used, REST only
+const config: GatewayConfig = {
+  agentWsUrl: process.env.AGENT_WS_URL || 'ws://localhost:8765',
   agentApiUrl: process.env.AGENT_API_URL || 'http://localhost:8765',
   sessionPath: process.env.SESSION_PATH || './auth_info_baileys',
   allowedSenders: process.env.ALLOWED_SENDERS?.split(',').map(s => s.trim()) || [],
@@ -33,11 +30,11 @@ console.log('  WhatsApp Gateway for Personal-Agent');
 console.log('========================================\n');
 
 // Initialize components
-const baileys = new BaileysClient(gatewayConfig);
-const bridge = new AgentBridge(gatewayConfig);
+const baileys = new BaileysClient(config);
+const bridge = new AgentBridge(config);
 
-// Skip WebSocket connection (REST API only - Personal-Agent doesn't have WS endpoint for this)
-// bridge.connect();
+// Connect to Personal-Agent
+bridge.connect();
 
 // Set up message handler
 baileys.setMessageHandler(async (msg: WhatsAppMessage) => {
@@ -180,9 +177,9 @@ process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
 console.log('\n📌 Configuration:');
-console.log(`   Agent API: ${gatewayConfig.agentApiUrl}`);
-console.log(`   Agent WS:  ${gatewayConfig.agentWsUrl}`);
-console.log(`   Session:   ${gatewayConfig.sessionPath}`);
+console.log(`   Agent API: ${config.agentApiUrl}`);
+console.log(`   Agent WS:  ${config.agentWsUrl}`);
+console.log(`   Session:   ${config.sessionPath}`);
 console.log(`   Gateway:   http://localhost:${GATEWAY_PORT}`);
-console.log(`   Allowed:   ${gatewayConfig.allowedSenders.length > 0 ? gatewayConfig.allowedSenders.join(', ') : 'All'}`);
+console.log(`   Allowed:   ${config.allowedSenders.length > 0 ? config.allowedSenders.join(', ') : 'All'}`);
 console.log('');

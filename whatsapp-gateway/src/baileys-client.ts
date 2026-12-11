@@ -163,7 +163,7 @@ export class BaileysClient {
 
     return {
       id: msg.key.id || '',
-      from: from.split('@')[0], // Extract phone number
+      from: from, // Keep full JID (e.g., 66812345678@s.whatsapp.net or 207163888804045@s.whatsapp.net)
       to: this.socket?.user?.id?.split(':')[0] || '',
       text: text.trim(),
       timestamp: msg.messageTimestamp as number || Date.now(),
@@ -188,9 +188,9 @@ export class BaileysClient {
       return false;
     }
 
-    // Check allowed senders
+    // Check allowed senders (compare numeric part only)
     if (this.config.allowedSenders.length > 0) {
-      const senderNumber = msg.from.replace(/[^0-9]/g, '');
+      const senderNumber = msg.from.split('@')[0];
       const isAllowed = this.config.allowedSenders.some(
         (allowed) => senderNumber.includes(allowed.replace(/[^0-9]/g, ''))
       );
@@ -211,14 +211,14 @@ export class BaileysClient {
       throw new Error('WhatsApp not connected');
     }
 
-    // Format recipient (add @s.whatsapp.net if not present)
+    // Format recipient - to should already be a full JID from parseMessage
+    // But if it's just a number, add @s.whatsapp.net
     const recipient = to.includes('@') ? to : `${to}@s.whatsapp.net`;
 
     const options: any = {};
     
     // Add quoted message if provided
     if (quotedMessageId) {
-      // Need to construct proper contextInfo
       options.quoted = {
         key: {
           id: quotedMessageId,
