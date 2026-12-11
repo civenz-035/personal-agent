@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_DIR="${APP_DIR:-/home/ubuntu/personal-agent}"
+APP_DIR="${/mnt/data/projects/personal-agent}"
 SERVICE_NAME="${SERVICE_NAME:-personal-agent}"
-
+/mnt/data/projects/personal-agent
 cd "$APP_DIR"
 git pull --ff-only
 
@@ -28,3 +28,4 @@ else
     echo "Service '${SERVICE_NAME}' not installed yet."
     echo "Install with: sudo cp deploy/personal-agent.service /etc/systemd/system/ && sudo systemctl enable --now ${SERVICE_NAME}"
 fi
+
