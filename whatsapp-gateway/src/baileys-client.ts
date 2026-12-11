@@ -155,7 +155,8 @@ export class BaileysClient {
     const from = msg.key.remoteJid || '';
     const msgType = Object.keys(msg.message || {}).find((k) => !['senderKeyDistributionMessage', 'messageContextInfo'].includes(k));
 
-    if (!msgType) return null;
+    // Skip protocol messages (system messages)
+    if (!msgType || msgType === 'protocolMessage') return null;
 
     let text = '';
     
