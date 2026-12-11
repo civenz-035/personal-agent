@@ -12,7 +12,6 @@
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
     "declaration": true,
-    "allowImportingTsExtensions": true,
     "noEmit": false
   },
   "include": ["src/**/*"],

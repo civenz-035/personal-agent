@@ -16,12 +16,13 @@ import {
 } from '@whiskeysockets/baileys';
 import { Boom } from '@hapi/boom';
 import pino from 'pino';
+// @ts-expect-error qrcode has no bundled type declarations
 import * as QR from 'qrcode';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { WhatsAppMessage, ConnectionStatus, GatewayConfig } from './types.js';
 
-const logger = pino({
+const logger = (pino as any)({
   level: 'info',
   transport: {
     target: 'pino-pretty',
