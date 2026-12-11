@@ -171,7 +171,7 @@ def test_agent_loop_with_tool_registry_end_to_end():
     assert result.answer == "12 * 12 equals 144."
     assert result.steps[0].tool_results[0].output == "144"
     assert provider.received_tools[0] is not None
-    assert len(provider.received_tools[0]) == 7
+    assert len(provider.received_tools[0]) == 10
 
 
 def test_fastapi_list_agent_tools_endpoint():
@@ -187,5 +187,8 @@ def test_fastapi_list_agent_tools_endpoint():
         "list_dir",
         "search_text",
         "run_command",
+        "save_memory",
+        "search_memory",
+        "load_skill",
     }
-    assert len(data["schemas"]) == 7
+    assert len(data["schemas"]) == 10

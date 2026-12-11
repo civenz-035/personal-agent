@@ -10,6 +10,15 @@ from app.tools.builtin import (
     WriteFileTool,
     create_default_registry,
 )
+from app.tools.mcp_client import (
+    MCPClient,
+    MCPClientManager,
+    MCPConfigStore,
+    MCPServerConfig,
+    MCPToolDefinition,
+    MCPToolWrapper,
+)
+from app.tools.plugins import PluginLoader, PluginLoadReport
 from app.tools.registry import ToolRegistry
 
 __all__ = [
@@ -24,4 +33,12 @@ __all__ = [
     "SearchTextTool",
     "WriteFileTool",
     "create_default_registry",
+    "PluginLoader",
+    "PluginLoadReport",
+    "MCPClient",
+    "MCPClientManager",
+    "MCPConfigStore",
+    "MCPServerConfig",
+    "MCPToolDefinition",
+    "MCPToolWrapper",
 ]

@@ -31,6 +31,7 @@ class AgentLoop:
         system_prompt: str = DEFAULT_SYSTEM_PROMPT,
         workspace_context: str = "",
         memory_context: str = "",
+        skills_context: str = "",
         max_steps: int = 5,
         tools: Optional[List[Dict[str, Any]]] = None,
         tool_executor: Optional[ToolExecutor] = None,
@@ -51,6 +52,7 @@ class AgentLoop:
         self.system_prompt = system_prompt
         self.workspace_context = workspace_context
         self.memory_context = memory_context
+        self.skills_context = skills_context
         self.max_steps = max_steps
         self.tools = tools
         self.tool_executor = tool_executor
@@ -652,6 +654,7 @@ class AgentLoop:
                     workspace_context=self.workspace_context,
                     memory=self.memory_context,
                     conversation_summary="\n".join(summary_parts),
+                    skills_context=self.skills_context,
                 ),
             }
         ]

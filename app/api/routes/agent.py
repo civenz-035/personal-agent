@@ -9,8 +9,21 @@ from pydantic import BaseModel, Field
 from app.config import AppSettings
 from app.core import AgentLoop, DEFAULT_SYSTEM_PROMPT, get_run_manager
 from app.core.types import AgentEvent, AgentStep
-from app.memory import ContextManager, SQLiteSessionStore
-from app.mesh import DelegateTaskTool, create_default_mesh
+from app.memory import (
+    ContextManager,
+    MemoryType,
+    SQLiteMemoryStore,
+    SQLiteSessionStore,
+)
+from app.mesh import (
+    DelegateParallelTool,
+    DelegateTaskTool,
+    MeshBlackboard,
+    MeshWorkflowRunner,
+    SharedStateTool,
+    SubagentTaskSpec,
+    create_default_mesh,
+)
 from app.observability import RetryPolicy, SQLiteTraceStore
 from app.providers.base import ToolCall
 from app.providers.bedrock_mantle import BedrockMantleProvider
@@ -22,7 +35,16 @@ from app.security import (
     SecurityPolicy,
     require_auth,
 )
-from app.tools import ToolRegistry, create_default_registry
+from app.skills import SkillRegistry
+from app.tools import (
+    MCPClient,
+    MCPClientManager,
+    MCPConfigStore,
+    MCPServerConfig,
+    PluginLoader,
+    ToolRegistry,
+    create_default_registry,
+)
 
 router = APIRouter()
 
@@ -61,6 +83,34 @@ class ApprovalDecisionRequest(BaseModel):
     reason: Optional[str] = None
 
 
+class MeshRunRequest(BaseModel):
+    tasks: List[SubagentTaskSpec] = Field(..., min_length=1)
+    concurrency: int = Field(default=4, ge=1, le=8)
+    initial_state: Dict[str, Any] = Field(default_factory=dict)
+
+
+class MemoryCreateRequest(BaseModel):
+    content: str = Field(..., min_length=1)
+    memory_type: MemoryType = "fact"
+    tags: Optional[List[str]] = None
+    source_session_id: Optional[str] = None
+    importance: int = Field(default=5, ge=1, le=10)
+
+
+def _build_memory_context(
+    prompt: str,
+    explicit_memory: str,
+    memory_store: SQLiteMemoryStore,
+    limit: int = 5,
+    max_chars: int = 2000,
+) -> str:
+    """Combine caller-supplied memory_context with FTS5 auto-recalled memories."""
+    recalled = memory_store.search(prompt, limit=limit) if prompt.strip() else []
+    recalled_text = SQLiteMemoryStore.format_for_context(recalled, max_chars=max_chars)
+    parts = [part for part in (explicit_memory.strip(), recalled_text.strip()) if part]
+    return "\n\n".join(parts)
+
+
 def _build_risk_lookup(registry: ToolRegistry):
     def lookup(tool_name: str) -> RiskLevel:
         tool = registry.get(tool_name)
@@ -89,18 +139,51 @@ def _prepare_tool_schemas(
     request: AgentRunRequest,
     provider: BedrockMantleProvider,
     trace_store: SQLiteTraceStore,
+    on_subagent_event: Optional[Any] = None,
 ) -> Optional[List[Dict[str, Any]]]:
     if request.enable_mesh:
+        mesh_registry = create_default_mesh()
+        blackboard = MeshBlackboard()
         registry.register(
             DelegateTaskTool(
                 provider=provider,
                 tool_registry=registry,
-                mesh_registry=create_default_mesh(),
+                mesh_registry=mesh_registry,
                 trace_store=trace_store,
+                blackboard=blackboard,
+                on_subagent_event=on_subagent_event,
             )
         )
+        registry.register(
+            DelegateParallelTool(
+                provider=provider,
+                tool_registry=registry,
+                mesh_registry=mesh_registry,
+                trace_store=trace_store,
+                blackboard=blackboard,
+                on_subagent_event=on_subagent_event,
+            )
+        )
+        registry.register(SharedStateTool(blackboard=blackboard, author="coordinator"))
     allowed = _resolve_allowed_tools(registry, request.enabled_tools)
     return registry.to_openai_tools(allowed_names=allowed) or None
+
+
+async def _prepare_runtime_registry(
+    memory_store: Optional[Any] = None,
+    session_id: Optional[str] = None,
+    skill_registry: Optional[SkillRegistry] = None,
+) -> tuple:
+    """Create a ToolRegistry with builtins, local plugins, and enabled MCP tools."""
+    registry = create_default_registry(
+        memory_store=memory_store,
+        session_id=session_id,
+        skill_registry=skill_registry,
+    )
+    PluginLoader().load_into(registry)
+    mcp_manager = MCPClientManager()
+    await mcp_manager.connect_and_register(registry)
+    return registry, mcp_manager
 
 
 @router.get("/auth/status")
@@ -114,13 +197,17 @@ async def auth_status() -> Dict[str, Any]:
 
 @router.get("/agent/tools", dependencies=[Depends(require_auth(Role.READER))])
 async def list_agent_tools() -> Dict[str, Any]:
-    """List available builtin tools and their OpenAI schemas."""
-    registry = create_default_registry()
-    return {
-        "tools": registry.list_tools(),
-        "tool_info": registry.list_tool_info(),
-        "schemas": registry.to_openai_tools(),
-    }
+    """List available builtin, plugin, and MCP tools with OpenAI schemas."""
+    registry, mcp_manager = await _prepare_runtime_registry()
+    try:
+        return {
+            "tools": registry.list_tools(),
+            "tool_info": registry.list_tool_info(),
+            "schemas": registry.to_openai_tools(),
+            "mcp_errors": mcp_manager.errors,
+        }
+    finally:
+        await mcp_manager.close_all()
 
 
 @router.get("/agent/models", dependencies=[Depends(require_auth(Role.READER))])
@@ -161,6 +248,103 @@ async def list_mesh_specialists() -> Dict[str, Any]:
     }
 
 
+@router.post("/agent/mesh/run", dependencies=[Depends(require_auth(Role.ADMIN))])
+async def run_mesh_workflow(request: MeshRunRequest) -> Dict[str, Any]:
+    """Execute multiple specialist subagents in parallel with shared blackboard state."""
+    registry, mcp_manager = await _prepare_runtime_registry()
+    trace_store = SQLiteTraceStore()
+    blackboard = MeshBlackboard(initial_state=request.initial_state)
+    try:
+        async with BedrockMantleProvider() as provider:
+            runner = MeshWorkflowRunner(
+                provider=provider,
+                tool_registry=registry,
+                mesh_registry=create_default_mesh(),
+                blackboard=blackboard,
+                trace_store=trace_store,
+            )
+            outcomes = await runner.run_parallel(
+                request.tasks, concurrency=request.concurrency
+            )
+        return {
+            "outcomes": [o.model_dump() for o in outcomes],
+            "shared_state": blackboard.snapshot(),
+        }
+    finally:
+        await mcp_manager.close_all()
+
+
+@router.post("/agent/mesh/stream", dependencies=[Depends(require_auth(Role.ADMIN))])
+async def stream_mesh_workflow(request: MeshRunRequest):
+    """Stream live subagent_event SSE frames from parallel mesh specialists."""
+    registry, mcp_manager = await _prepare_runtime_registry()
+    trace_store = SQLiteTraceStore()
+    blackboard = MeshBlackboard(initial_state=request.initial_state)
+
+    async def event_generator():
+        queue: asyncio.Queue = asyncio.Queue()
+
+        async def _on_subagent(label: str, ev: AgentEvent) -> None:
+            await queue.put(
+                AgentEvent(
+                    event="subagent_event",
+                    step_number=ev.step_number,
+                    data={
+                        "subagent": label,
+                        "inner_event": ev.event,
+                        "data": ev.data,
+                    },
+                )
+            )
+
+        async def _runner() -> None:
+            try:
+                async with BedrockMantleProvider() as provider:
+                    runner = MeshWorkflowRunner(
+                        provider=provider,
+                        tool_registry=registry,
+                        mesh_registry=create_default_mesh(),
+                        blackboard=blackboard,
+                        trace_store=trace_store,
+                    )
+                    outcomes = await runner.run_parallel(
+                        request.tasks,
+                        concurrency=request.concurrency,
+                        on_subagent_event=_on_subagent,
+                    )
+                await queue.put(
+                    AgentEvent(
+                        event="mesh_complete",
+                        step_number=0,
+                        data={
+                            "outcomes": [o.model_dump() for o in outcomes],
+                            "shared_state": blackboard.snapshot(),
+                        },
+                    )
+                )
+            except Exception as exc:
+                await queue.put(
+                    AgentEvent(event="error", step_number=0, data={"detail": str(exc)})
+                )
+            finally:
+                await mcp_manager.close_all()
+                await queue.put(None)
+
+        task = asyncio.create_task(_runner())
+        while True:
+            item = await queue.get()
+            if item is None:
+                break
+            yield item.to_sse()
+        await task
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 @router.get("/agent/sessions", dependencies=[Depends(require_auth(Role.READER))])
 async def list_sessions() -> Dict[str, Any]:
     """List persisted conversation sessions."""
@@ -186,6 +370,124 @@ async def delete_session(session_id: str) -> Dict[str, Any]:
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
     return {"deleted": True, "session_id": session_id}
+
+
+@router.get("/memory", dependencies=[Depends(require_auth(Role.READER))])
+async def list_or_search_memories(
+    q: Optional[str] = None,
+    memory_type: Optional[MemoryType] = None,
+    limit: int = 50,
+) -> Dict[str, Any]:
+    """List or FTS5-search persisted long-term memories."""
+    store = SQLiteMemoryStore()
+    if q and q.strip():
+        items = store.search(query=q, limit=limit, memory_type=memory_type)
+    else:
+        items = store.list_memories(memory_type=memory_type, limit=limit)
+    return {
+        "memories": [item.model_dump() for item in items],
+        "count": len(items),
+    }
+
+
+@router.post("/memory", dependencies=[Depends(require_auth(Role.ADMIN))])
+async def create_memory(request: MemoryCreateRequest) -> Dict[str, Any]:
+    """Store a new long-term memory item."""
+    store = SQLiteMemoryStore()
+    item = store.add(
+        content=request.content,
+        memory_type=request.memory_type,
+        tags=request.tags,
+        source_session_id=request.source_session_id,
+        importance=request.importance,
+    )
+    return {"memory": item.model_dump()}
+
+
+@router.delete("/memory/{memory_id}", dependencies=[Depends(require_auth(Role.ADMIN))])
+async def delete_memory(memory_id: str) -> Dict[str, Any]:
+    """Delete a persisted long-term memory item."""
+    store = SQLiteMemoryStore()
+    deleted = store.delete(memory_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Memory '{memory_id}' not found")
+    return {"deleted": True, "id": memory_id}
+
+
+@router.get("/skills", dependencies=[Depends(require_auth(Role.READER))])
+async def list_skills() -> Dict[str, Any]:
+    """List discovered skills (progressive disclosure metadata only)."""
+    registry = SkillRegistry()
+    skills = registry.list_skills()
+    return {
+        "skills": [s.model_dump() for s in skills],
+        "count": len(skills),
+    }
+
+
+@router.get("/skills/{name}", dependencies=[Depends(require_auth(Role.READER))])
+async def get_skill(name: str) -> Dict[str, Any]:
+    """Retrieve the full SKILL.md document for a specific skill."""
+    registry = SkillRegistry()
+    skill = registry.get_skill(name)
+    if skill is None:
+        raise HTTPException(status_code=404, detail=f"Skill '{name}' not found")
+    return {"skill": skill.model_dump()}
+
+
+@router.get("/tools/plugins", dependencies=[Depends(require_auth(Role.READER))])
+async def list_tool_plugins() -> Dict[str, Any]:
+    """List discovered Python tool plugins and any load errors."""
+    registry = create_default_registry()
+    report = PluginLoader().load_into(registry)
+    return report.model_dump()
+
+
+@router.get("/mcp/servers", dependencies=[Depends(require_auth(Role.READER))])
+async def list_mcp_servers() -> Dict[str, Any]:
+    """List configured MCP servers."""
+    servers = MCPConfigStore().list_servers()
+    return {"servers": [s.model_dump() for s in servers], "count": len(servers)}
+
+
+@router.post("/mcp/servers", dependencies=[Depends(require_auth(Role.ADMIN))])
+async def upsert_mcp_server(config: MCPServerConfig) -> Dict[str, Any]:
+    """Register or update an MCP server configuration."""
+    saved = MCPConfigStore().upsert_server(config)
+    return {"server": saved.model_dump()}
+
+
+@router.delete("/mcp/servers/{name}", dependencies=[Depends(require_auth(Role.ADMIN))])
+async def delete_mcp_server(name: str) -> Dict[str, Any]:
+    """Remove an MCP server configuration by name."""
+    deleted = MCPConfigStore().delete_server(name)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"MCP server '{name}' not found")
+    return {"deleted": True, "name": name}
+
+
+@router.post(
+    "/mcp/servers/{name}/discover",
+    dependencies=[Depends(require_auth(Role.ADMIN))],
+)
+async def discover_mcp_server_tools(name: str) -> Dict[str, Any]:
+    """Connect to a configured MCP server and list its exposed tools."""
+    config = MCPConfigStore().get_server(name)
+    if config is None:
+        raise HTTPException(status_code=404, detail=f"MCP server '{name}' not found")
+    try:
+        async with MCPClient(config) as client:
+            tools = await client.list_tools()
+        return {
+            "server": name,
+            "tools": [t.model_dump() for t in tools],
+            "count": len(tools),
+        }
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Failed to discover tools from MCP server '{name}': {exc}",
+        ) from exc
 
 
 @router.get("/agent/approvals", dependencies=[Depends(require_auth(Role.READER))])
@@ -479,10 +781,20 @@ async def resolve_approval_stream(run_id: str, decision: ApprovalDecisionRequest
 )
 async def run_agent(request: AgentRunRequest):
     """Run a bounded AgentLoop with tools, memory, and HITL security gate."""
-    registry = create_default_registry()
+    memory_store = SQLiteMemoryStore()
+    skill_registry = SkillRegistry()
+    registry, mcp_manager = await _prepare_runtime_registry(
+        memory_store=memory_store,
+        session_id=request.session_id,
+        skill_registry=skill_registry,
+    )
     context_mgr = ContextManager(max_history_tokens=request.max_history_tokens)
     session_store = SQLiteSessionStore() if request.session_id else None
     trace_store = SQLiteTraceStore()
+    effective_memory_context = _build_memory_context(
+        request.prompt, request.memory_context, memory_store
+    )
+    skills_context = skill_registry.format_index_for_context(prompt=request.prompt)
 
     trimmed_history: List[Dict[str, Any]] = []
     if session_store and request.session_id:
@@ -504,7 +816,8 @@ async def run_agent(request: AgentRunRequest):
                 provider=provider,
                 system_prompt=request.system_prompt,
                 workspace_context=request.workspace_context,
-                memory_context=request.memory_context,
+                memory_context=effective_memory_context,
+                skills_context=skills_context,
                 max_steps=request.max_steps,
                 tools=tool_schemas,
                 tool_executor=lambda call: registry.execute(
@@ -539,6 +852,7 @@ async def run_agent(request: AgentRunRequest):
                 result = await task
             finally:
                 run_manager.unregister(run_id)
+                await mcp_manager.close_all()
 
             if result.stop_reason == "awaiting_approval":
                 approval_store = SQLiteApprovalStore()
@@ -548,7 +862,7 @@ async def run_agent(request: AgentRunRequest):
                         session_id=request.session_id,
                         system_prompt=request.system_prompt,
                         workspace_context=request.workspace_context,
-                        memory_context=request.memory_context,
+                        memory_context=effective_memory_context,
                         model=result.model,
                         max_steps=request.max_steps,
                         current_step=result.total_steps,
@@ -725,10 +1039,20 @@ async def resolve_approval_stream(run_id: str, decision: ApprovalDecisionRequest
 )
 async def run_agent_stream(request: AgentRunRequest):
     """Stream live AgentLoop events (SSE) for real-time monitoring."""
-    registry = create_default_registry()
+    memory_store = SQLiteMemoryStore()
+    skill_registry = SkillRegistry()
+    registry, mcp_manager = await _prepare_runtime_registry(
+        memory_store=memory_store,
+        session_id=request.session_id,
+        skill_registry=skill_registry,
+    )
     context_mgr = ContextManager(max_history_tokens=request.max_history_tokens)
     session_store = SQLiteSessionStore() if request.session_id else None
     trace_store = SQLiteTraceStore()
+    effective_memory_context = _build_memory_context(
+        request.prompt, request.memory_context, memory_store
+    )
+    skills_context = skill_registry.format_index_for_context(prompt=request.prompt)
 
     trimmed_history: List[Dict[str, Any]] = []
     if session_store and request.session_id:
@@ -743,9 +1067,26 @@ async def run_agent_stream(request: AgentRunRequest):
         async def _on_event(ev: AgentEvent) -> None:
             await queue.put(ev)
 
+        async def _on_subagent_event(label: str, ev: AgentEvent) -> None:
+            await queue.put(
+                AgentEvent(
+                    event="subagent_event",
+                    step_number=ev.step_number,
+                    data={
+                        "subagent": label,
+                        "inner_event": ev.event,
+                        "data": ev.data,
+                    },
+                )
+            )
+
         async with BedrockMantleProvider() as provider:
             stream_tool_schemas = _prepare_tool_schemas(
-                registry, request, provider, trace_store
+                registry,
+                request,
+                provider,
+                trace_store,
+                on_subagent_event=_on_subagent_event,
             )
             allowed_tool_names = _resolve_allowed_tools(
                 registry, request.enabled_tools
@@ -754,7 +1095,8 @@ async def run_agent_stream(request: AgentRunRequest):
                 provider=provider,
                 system_prompt=request.system_prompt,
                 workspace_context=request.workspace_context,
-                memory_context=request.memory_context,
+                memory_context=effective_memory_context,
+                skills_context=skills_context,
                 max_steps=request.max_steps,
                 tools=stream_tool_schemas,
                 tool_executor=lambda call: registry.execute(
@@ -790,6 +1132,7 @@ async def run_agent_stream(request: AgentRunRequest):
                     return None
                 finally:
                     run_manager.unregister(run_id)
+                    await mcp_manager.close_all()
                     await queue.put(None)
 
             task = asyncio.create_task(_runner())
@@ -814,7 +1157,7 @@ async def run_agent_stream(request: AgentRunRequest):
                             session_id=request.session_id,
                             system_prompt=request.system_prompt,
                             workspace_context=request.workspace_context,
-                            memory_context=request.memory_context,
+                            memory_context=effective_memory_context,
                             model=result.model,
                             max_steps=request.max_steps,
                             current_step=result.total_steps,

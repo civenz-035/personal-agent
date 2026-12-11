@@ -1,14 +1,14 @@
 # Session handoff — Personal Agent Runtime
 
-> ไฟล์นี้คือจุดเริ่มงานสำหรับ fresh session อ่าน 3 หัวข้อแรกแล้วเริ่มลุย **M11–M12** ได้ทันที
-> อัปเดตล่าสุด: 11 ธ.ค. 2026 (หลังจบ M8 Auth, M9 Run Lifecycle, M10 Context Engineering และ M13 Model Catalog)
+> ไฟล์นี้คือจุดเริ่มงานสำหรับ fresh session — ครบทุก Milestone (**M0–M16 + Channel Gateway**) แล้ว พร้อม deploy บน Lightsail (`dice-lab`)
+> อัปเดตล่าสุด: 11 ธ.ค. 2026 (หลังจบ M8–M16 + Channel Gateway WhatsApp)
 
 ## เริ่มงานใน 60 วินาที
 
 ```powershell
 cd C:\Users\User\personal-agent
 git status --short
-python -m pytest                    # baseline ล่าสุด: 63 passed
+python -m pytest                    # baseline ล่าสุด: 88 passed
 ./run.ps1                           # เปิด http://100.69.181.45:8000/ui/
 ```
 

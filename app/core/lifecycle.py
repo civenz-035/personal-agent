@@ -71,6 +71,25 @@ class RunManager:
                 )
         return items
 
+    async def shutdown(self, timeout_sec: float = 5.0) -> int:
+        """Cancel all active runs and wait for graceful cleanup on app shutdown."""
+        pending = [active for active in list(self._runs.values()) if not active.task.done()]
+        if not pending:
+            return 0
+        for active in pending:
+            active.cancel_event.set()
+            active.task.cancel()
+        tasks = [active.task for active in pending]
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(*tasks, return_exceptions=True),
+                timeout=timeout_sec,
+            )
+        except asyncio.TimeoutError:
+            pass
+        self._runs.clear()
+        return len(pending)
+
 
 @lru_cache(maxsize=1)
 def get_run_manager() -> RunManager:

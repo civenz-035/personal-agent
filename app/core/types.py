@@ -13,6 +13,8 @@ AgentEventType = Literal[
     "token",
     "tool_call",
     "tool_result",
+    "subagent_event",
+    "mesh_complete",
     "awaiting_approval",
     "final_answer",
     "max_steps",

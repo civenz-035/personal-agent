@@ -38,11 +38,13 @@ class ContextManager:
         workspace_context: str = "",
         memory: str = "",
         conversation_summary: str = "",
+        skills_context: str = "",
     ) -> str:
         """Assemble system layers with independent caps for injected context."""
         sections = [core_rules.strip()]
         for label, value, budget in (
             ("Workspace context", workspace_context, self.system_budget_tokens),
+            ("Available skills", skills_context, self.system_budget_tokens),
             ("Memory", memory, self.memory_budget_tokens),
             ("Earlier conversation", conversation_summary, self.memory_budget_tokens),
         ):
