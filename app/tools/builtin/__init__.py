@@ -30,11 +30,12 @@ def create_default_registry(
     registry.register(GetCurrentTimeTool())
     registry.register(CalculatorTool())
     root = Path(workspace_root).resolve() if workspace_root else get_settings().workspace_root
+    protected = [get_settings().prompts_dir]
     registry.register(ReadFileTool(workspace_root=root))
-    registry.register(WriteFileTool(workspace_root=root))
+    registry.register(WriteFileTool(workspace_root=root, protected_dirs=protected))
     registry.register(ListDirTool(workspace_root=root))
     registry.register(SearchTextTool(workspace_root=root))
-    registry.register(RunCommandTool(workspace_root=root))
+    registry.register(RunCommandTool(workspace_root=root, protected_dirs=protected))
     store = memory_store or SQLiteMemoryStore()
     registry.register(SaveMemoryTool(memory_store=store, session_id=session_id))
     registry.register(SearchMemoryTool(memory_store=store))

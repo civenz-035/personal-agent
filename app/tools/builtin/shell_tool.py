@@ -1,7 +1,7 @@
 """Builtin sandboxed shell command execution tool (requires HITL approval)."""
 import asyncio
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 from pydantic import BaseModel, Field
 
 from app.security.policy import RiskLevel
@@ -44,9 +44,30 @@ class RunCommandTool(BaseTool):
         self,
         workspace_root: Optional[Path] = None,
         max_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
+        protected_dirs: Optional[List[Path]] = None,
     ) -> None:
         self.workspace_root = (workspace_root or Path.cwd()).resolve()
         self.max_chars = max_chars
+        self.protected_dirs = [
+            Path(directory).resolve() for directory in (protected_dirs or [])
+        ]
+
+    def _touches_protected(self, command: str) -> bool:
+        """Best-effort guard: refuse commands that name a protected directory."""
+        lowered = command.lower().replace("\\", "/")
+        for directory in self.protected_dirs:
+            hints = {str(directory).lower().replace("\\", "/")}
+            try:
+                hints.add(
+                    str(directory.relative_to(self.workspace_root))
+                    .lower()
+                    .replace("\\", "/")
+                )
+            except ValueError:
+                pass
+            if any(hint and hint in lowered for hint in hints):
+                return True
+        return False
 
     async def run(
         self,
@@ -54,6 +75,11 @@ class RunCommandTool(BaseTool):
         cwd: str = ".",
         timeout_sec: int = DEFAULT_SHELL_TIMEOUT,
     ) -> str:
+        if self._touches_protected(command):
+            return (
+                "Error: command targets a protected directory. System prompt files "
+                "can only be edited from Settings > Prompt (SOUL.md / AGENTS.md)."
+            )
         try:
             work_dir = _resolve_in_workspace(self.workspace_root, cwd)
         except PermissionError as exc:

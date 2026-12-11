@@ -150,8 +150,15 @@ class WriteFileTool(BaseTool):
     args_schema = WriteFileArgs
     risk_level = RiskLevel.WRITE
 
-    def __init__(self, workspace_root: Optional[Path] = None) -> None:
+    def __init__(
+        self,
+        workspace_root: Optional[Path] = None,
+        protected_dirs: Optional[List[Path]] = None,
+    ) -> None:
         self.workspace_root = (workspace_root or Path.cwd()).resolve()
+        self.protected_dirs = [
+            Path(directory).resolve() for directory in (protected_dirs or [])
+        ]
 
     def _resolve_safe_path(self, rel_path: str) -> Path:
         candidate = (self.workspace_root / rel_path).resolve()
@@ -161,6 +168,12 @@ class WriteFileTool(BaseTool):
             raise PermissionError(
                 f"Access denied: '{rel_path}' is outside workspace root"
             ) from exc
+        for protected in self.protected_dirs:
+            if candidate == protected or protected in candidate.parents:
+                raise PermissionError(
+                    f"'{rel_path}' is protected: system prompt files can only be "
+                    "edited from Settings > Prompt (SOUL.md / AGENTS.md)"
+                )
         return candidate
 
     async def run(

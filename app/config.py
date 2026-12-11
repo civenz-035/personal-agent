@@ -24,6 +24,7 @@ class AppSettings:
     memory_db_path: Path
     approvals_db_path: Path
     traces_db_path: Path
+    prompts_dir: Path
     api_auth_token: Optional[str] = None
     api_readonly_token: Optional[str] = None
     whatsapp_verify_token: Optional[str] = None
@@ -65,6 +66,7 @@ class AppSettings:
                 os.getenv("APPROVALS_DB_PATH", "data/approvals.db")
             ),
             traces_db_path=Path(os.getenv("TRACES_DB_PATH", "data/traces.db")),
+            prompts_dir=Path(os.getenv("PROMPTS_DIR", "data/prompts")).resolve(),
             api_auth_token=os.getenv("PAR_API_TOKEN") or None,
             api_readonly_token=os.getenv("PAR_READONLY_TOKEN") or None,
             whatsapp_verify_token=os.getenv("WHATSAPP_VERIFY_TOKEN") or None,

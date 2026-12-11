@@ -98,6 +98,9 @@
                 <span>เปิด agent mesh</span>
               </label>
               <p class="dropdown-note">mesh = ให้หัวหน้า agent เรียก specialist ช่วยงาน</p>
+              <button id="prompt-open" class="dropdown-action" type="button">
+                แก้ system prompt (SOUL / AGENTS)
+              </button>
             </div>
           </div>
         </div>
@@ -146,6 +149,30 @@
         <p class="empty">ไม่มีรายการ</p>
       </div>
     </aside>
+
+    <div class="modal" id="prompt-modal" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="prompt-title">
+        <div class="modal-head">
+          <div>
+            <h2 id="prompt-title">System prompt</h2>
+            <p class="muted tiny">SOUL.md = ตัวตน/ภาษา/โทน · AGENTS.md = กติกาการทำงาน · มีผลกับ run ถัดไปทันที</p>
+          </div>
+          <button id="prompt-close" class="icon-btn ghost" type="button" title="ปิด">✕</button>
+        </div>
+        <div class="prompt-tabs" role="tablist">
+          <button class="prompt-tab is-active" data-file="SOUL.md" type="button" role="tab">SOUL.md</button>
+          <button class="prompt-tab" data-file="AGENTS.md" type="button" role="tab">AGENTS.md</button>
+        </div>
+        <textarea id="prompt-editor" class="prompt-editor" spellcheck="false" aria-label="แก้ไข prompt"></textarea>
+        <div class="modal-foot">
+          <span id="prompt-meta" class="muted tiny">0 / 8000 ตัวอักษร</span>
+          <div class="modal-actions">
+            <button id="prompt-reload" class="chip-btn" type="button">โหลดใหม่</button>
+            <button id="prompt-save" class="chip-btn btn-primary" type="button">บันทึก</button>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <script src="/ui/js/app.js"></script>
   </body>

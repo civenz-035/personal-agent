@@ -854,6 +854,99 @@
     }
   }
 
+  // ------------------------------------------------------------ prompt files
+
+  const promptState = {
+    file: null,
+    content: {},
+    maxChars: 8000,
+    dirty: {},
+  };
+
+  function promptMeta() {
+    const text = $("#prompt-editor") ? $("#prompt-editor").value : "";
+    const limit = promptState.maxChars || 8000;
+    const mark = promptState.dirty[promptState.file] ? " · ยังไม่บันทึก" : "";
+    $("#prompt-meta").textContent = `${text.length} / ${limit} ตัวอักษร${mark}`;
+  }
+
+  function selectPromptFile(name) {
+    const editor = $("#prompt-editor");
+    if (!editor) return;
+    if (name === promptState.file) return;
+    const previous = promptState.file;
+    if (previous && editor.value !== promptState.content[previous]) {
+      promptState.content[previous] = editor.value;
+      promptState.dirty[previous] = true;
+    }
+    promptState.file = name;
+    editor.value = promptState.content[name] || "";
+    for (const tab of document.querySelectorAll(".prompt-tab")) {
+      const active = tab.dataset.file === name;
+      tab.classList.toggle("is-active", active);
+      tab.setAttribute("aria-selected", String(active));
+    }
+    promptMeta();
+  }
+
+  function closePromptModal() {
+    const modal = $("#prompt-modal");
+    if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    document.body.classList.remove("modal-open");
+  }
+
+  async function loadPromptFiles() {
+    $("#prompt-meta").textContent = "กำลังโหลด...";
+    const response = await api("/api/agent/prompt");
+    const data = await response.json();
+    const keep = promptState.file || "SOUL.md";
+    promptState.maxChars = data.max_chars || 8000;
+    promptState.content = data.content || {};
+    promptState.dirty = {};
+    promptState.file = null;
+    selectPromptFile(keep);
+  }
+
+  async function openPromptModal() {
+    closeMenus();
+    const modal = $("#prompt-modal");
+    if (!modal) return;
+    modal.hidden = false;
+    document.body.classList.add("modal-open");
+    try {
+      await loadPromptFiles();
+    } catch (error) {
+      $("#prompt-meta").textContent = `โหลดไม่ได้: ${error.message}`;
+    }
+  }
+
+  async function savePromptFile() {
+    const editor = $("#prompt-editor");
+    const button = $("#prompt-save");
+    const file = promptState.file;
+    const content = editor.value;
+    button.disabled = true;
+    $("#prompt-meta").textContent = "กำลังบันทึก...";
+    try {
+      const response = await api("/api/agent/prompt", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ file, content }),
+      });
+      const data = await response.json();
+      promptState.content[file] = content;
+      promptState.dirty[file] = false;
+      promptState.maxChars = data.max_chars || promptState.maxChars;
+      promptMeta();
+      $("#prompt-meta").textContent = `บันทึก ${file} แล้ว · มีผลกับ run ถัดไป`;
+    } catch (error) {
+      $("#prompt-meta").textContent = `บันทึกไม่ได้: ${error.message}`;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   // ---------------------------------------------------------------- approvals
 
   function approvalCard(approval) {
@@ -1064,6 +1157,7 @@
 
     document.addEventListener("keydown", (event) => {
       if (event.key !== "Escape") return;
+      closePromptModal();
       closeMenus();
       closeApprovals();
       if (window.innerWidth < 900) closeSidebar();
@@ -1095,6 +1189,22 @@
     $("#prompt").addEventListener("input", (event) => autoGrow(event.target));
     $("#new-session").addEventListener("click", newSession);
     $("#refresh-sessions").addEventListener("click", () => loadSessions());
+
+    $("#prompt-open").addEventListener("click", openPromptModal);
+    $("#prompt-close").addEventListener("click", closePromptModal);
+    $("#prompt-reload").addEventListener("click", () => {
+      loadPromptFiles().catch((error) => {
+        $("#prompt-meta").textContent = `โหลดไม่ได้: ${error.message}`;
+      });
+    });
+    $("#prompt-save").addEventListener("click", savePromptFile);
+    $("#prompt-editor").addEventListener("input", promptMeta);
+    for (const tab of document.querySelectorAll(".prompt-tab")) {
+      tab.addEventListener("click", () => selectPromptFile(tab.dataset.file));
+    }
+    $("#prompt-modal").addEventListener("click", (event) => {
+      if (event.target === $("#prompt-modal")) closePromptModal();
+    });
     const modelSelect = $("#model-select");
     if (modelSelect) {
       modelSelect.addEventListener("change", (event) => {

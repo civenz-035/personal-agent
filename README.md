@@ -96,10 +96,23 @@ All settings are read by `app.config.AppSettings`. The process takes one setting
 | `SESSIONS_DB_PATH` | `data/sessions.db` | Conversation history database |
 | `APPROVALS_DB_PATH` | `data/approvals.db` | Pending human approvals database |
 | `TRACES_DB_PATH` | `data/traces.db` | Run trace database |
+| `PROMPTS_DIR` | `data/prompts` | Folder holding `SOUL.md` and `AGENTS.md` (system prompt files) |
 | `PAR_API_TOKEN` | unset | Optional Admin Bearer/API-Key token (enables auth when set) |
 | `PAR_READONLY_TOKEN` | unset | Optional Read-Only Bearer/API-Key token (`READER` role) |
 
 Relative paths are resolved from the process working directory. Keep `.env` private; it is ignored by Git.
+
+### System prompt files (SOUL.md / AGENTS.md)
+
+The core prompt is built from three layers:
+
+1. `DEFAULT_SYSTEM_PROMPT` in `app/core/agent.py` — tool and safety rules (never removed).
+2. `SOUL.md` — identity, language, and tone.
+3. `AGENTS.md` — working rules and conventions.
+
+Both files live in `PROMPTS_DIR` (default `data/prompts`, git-ignored so each machine keeps its own persona) and are created from a Thai template on first start. Edit them in the UI: **ตั้งค่า → แก้ system prompt (SOUL / AGENTS)**. Saving applies to the next run without a restart; the layer is capped at 8,000 characters.
+
+Tool guardrails: `write_file` refuses any path inside the prompt folder, and `run_command` rejects commands that mention it, so the agent cannot rewrite its own rules. That guard is best-effort for the shell; treat prompt edits as human-only.
 
 The Bedrock Mantle proxy at `100.119.5.0:4098` currently does not validate an incoming API key, so leave `MODEL_API_KEY` empty when using it. Restrict proxy access with Tailscale ACLs: its `/shutdown` control endpoint is also unauthenticated.
 
@@ -115,6 +128,7 @@ The Bedrock Mantle proxy at `100.119.5.0:4098` currently does not validate an in
 - **Memory:** optional multi-turn sessions stored in SQLite; context history and tool output are capped.
 - **Observability:** retry policy and SQLite traces record run timing, token usage, tool names, and errors.
 - **Agent mesh:** optional coordinator delegation to read-only researcher and math specialist profiles.
+- **Editable persona:** `SOUL.md` (identity, language, tone) and `AGENTS.md` (working rules) are appended to the system prompt and edited from Settings > "แก้ system prompt" in the UI.
 
 ## HTTP endpoints
 
@@ -128,6 +142,7 @@ The Bedrock Mantle proxy at `100.119.5.0:4098` currently does not validate an in
 | `GET` | `/api/agent/runs` | List active in-flight runs (`READER`) |
 | `POST` | `/api/agent/runs/{run_id}/cancel` | Cancel an active run (`ADMIN`) |
 | `GET` | `/api/agent/models` | List available models with fallback (`READER`) |
+| `GET` / `PUT` | `/api/agent/prompt` | Read (`READER`) or save (`ADMIN`) SOUL.md / AGENTS.md |
 | `GET` | `/api/agent/tools` | List built-in tool schemas (`READER`) |
 | `GET` | `/api/agent/mesh` | List specialist profiles (`READER`) |
 | `GET` | `/api/agent/sessions` | List saved sessions (`READER`) |

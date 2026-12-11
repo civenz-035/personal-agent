@@ -45,6 +45,16 @@ python -m pytest                    # baseline ล่าสุด: 88 passed
 | `app/api/routes/agent.py` | HTTP & SSE endpoints ทั้งหมดของ agent |
 | `web/` | `index.html`, `css/app.css`, `js/app.js` (static offline UI; อย่าทำลาย `100dvh` no-page-scroll & `autoFollow`) |
 
+## System prompt จากไฟล์ + หน้า Settings (ทำแล้ว 11 ธ.ค. 2026)
+
+- `app/core/prompt_files.py` — โหลด `SOUL.md` (ตัวตน/ภาษา/โทน) + `AGENTS.md` (กติกางาน) จาก `PROMPTS_DIR` (ค่าเริ่มต้น `data/prompts`, git-ignored) ต่อท้าย `DEFAULT_SYSTEM_PROMPT`
+- hot reload ตาม mtime/size → แก้ใน UI แล้วมีผล run ถัดไป ไม่ต้อง restart; เพดาน 8,000 ตัวอักษร
+- UI: ตั้งค่า → "แก้ system prompt (SOUL / AGENTS)" เปิด modal มีแท็บ 2 ไฟล์, นับตัวอักษร, เตือน "ยังไม่บันทึก", ปุ่มโหลดใหม่/บันทึก
+- API: `GET /api/agent/prompt` (READER), `PUT /api/agent/prompt` (ADMIN) body `{file, content}`
+- กัน agent เขียน prompt ตัวเอง: `write_file` ปฏิเสธ path ใน `data/prompts/`, `run_command` ปฏิเสธคำสั่งที่อ้างถึงโฟลเดอร์นี้ (best-effort)
+- tests: `tests/test_prompt_files.py` (9 เคส) — รวมถึงพิสูจน์ว่า SOUL.md ถูกส่งเข้า system prompt จริง
+- พิสูจน์สด: ใส่คำสั่งใน SOUL.md → `POST /api/agent/run` ตอบ `PROMPT-OK` ตรงตามที่สั่ง
+
 ## Deploy บน dice-lab (LightSail + systemd) — แก้แล้ว 11 ธ.ค. 2026
 
 คำสั่งเดียวจบ:

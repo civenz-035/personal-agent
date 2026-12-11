@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from app.api.routes import agent, channels, chat, health
 from app.config import get_settings, validate_settings
 from app.core.lifecycle import get_run_manager
+from app.core.prompt_files import get_prompt_files
 
 settings = get_settings()
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
@@ -16,6 +17,7 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 async def lifespan(_app: FastAPI):
     """Validate runtime configuration on startup and drain active runs on shutdown."""
     validate_settings(get_settings())
+    get_prompt_files().ensure_defaults()
     yield
     await get_run_manager().shutdown(timeout_sec=5.0)
 

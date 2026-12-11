@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from app.config import AppSettings
 from app.core import AgentLoop, DEFAULT_SYSTEM_PROMPT, get_run_manager
 from app.core.types import AgentEvent, AgentStep
+from app.core.prompt_files import get_prompt_files
 from app.memory import (
     ContextManager,
     MemoryType,
@@ -237,6 +238,33 @@ async def list_agent_models() -> Dict[str, Any]:
                     }
                 ],
             }
+
+
+class PromptFileUpdate(BaseModel):
+    file: str = Field(..., description="SOUL.md or AGENTS.md")
+    content: str = Field(..., description="Full markdown content for the file")
+
+
+@router.get("/agent/prompt", dependencies=[Depends(require_auth(Role.READER))])
+async def read_agent_prompt() -> Dict[str, Any]:
+    """Return the operator-editable prompt files and their status."""
+    files = get_prompt_files()
+    files.ensure_defaults()
+    return {
+        **files.status(),
+        "content": files.read_templates(),
+    }
+
+
+@router.put("/agent/prompt", dependencies=[Depends(require_auth(Role.ADMIN))])
+async def update_agent_prompt(payload: PromptFileUpdate) -> Dict[str, Any]:
+    """Save one prompt file so the next run picks it up without a restart."""
+    files = get_prompt_files()
+    try:
+        saved = files.write(payload.file, payload.content)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"saved": saved, **files.status()}
 
 
 @router.get("/agent/mesh", dependencies=[Depends(require_auth(Role.READER))])

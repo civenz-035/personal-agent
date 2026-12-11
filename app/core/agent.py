@@ -5,6 +5,7 @@ from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional
 from uuid import uuid4
 
 from app.core.types import AgentEvent, AgentEventType, AgentResult, AgentStep, ToolExecutionRecord
+from app.core.prompt_files import PromptFiles, get_prompt_files
 from app.memory.context import ContextManager
 from app.observability.retry import RetryPolicy, with_retry
 from app.observability.tracer import RunTrace, SQLiteTraceStore, StepTrace
@@ -45,6 +46,7 @@ class AgentLoop:
         run_id: Optional[str] = None,
         run_timeout_sec: Optional[float] = None,
         cancel_event: Optional[asyncio.Event] = None,
+        prompt_files: Optional[PromptFiles] = None,
     ):
         if max_steps < 1:
             raise ValueError("max_steps must be >= 1")
@@ -67,6 +69,18 @@ class AgentLoop:
         self.run_id = run_id
         self.run_timeout_sec = run_timeout_sec
         self.cancel_event = cancel_event
+        self.prompt_files = prompt_files
+
+    def _core_rules(self) -> str:
+        """Merge the built-in prompt with the operator's SOUL.md and AGENTS.md."""
+        try:
+            files = self.prompt_files or get_prompt_files()
+            extra = files.section().strip()
+        except Exception:  # pragma: no cover - a broken prompt file must not break runs
+            extra = ""
+        if not extra:
+            return self.system_prompt
+        return f"{self.system_prompt}\n\n{extra}"
 
     async def _emit(
         self,
@@ -650,7 +664,7 @@ class AgentLoop:
             {
                 "role": "system",
                 "content": self.context_manager.assemble_system_prompt(
-                    self.system_prompt,
+                    self._core_rules(),
                     workspace_context=self.workspace_context,
                     memory=self.memory_context,
                     conversation_summary="\n".join(summary_parts),
