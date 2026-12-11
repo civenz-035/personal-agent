@@ -116,7 +116,7 @@ class ChannelGateway:
         cmd_registry = CommandRegistry()
         cmd_registry.ensure_defaults()
         parsed_cmd = CommandRegistry.parse(text)
-        if parsed_cmd and parsed_cmd[0] in {"approve", "reject", "policy"} and not decision.is_owner:
+        if parsed_cmd and parsed_cmd[0] in {"approve", "reject", "policy", "model", "reset"} and not decision.is_owner:
             reply_text = "Permission denied: only the owner can run this command."
             await self.adapter.send_message(
                 OutboundMessage(
@@ -131,10 +131,12 @@ class ChannelGateway:
                 "stop_reason": "policy_denied",
             }
 
+        session_model = session_store.get_session_model(session_id)
         cmd_result = await cmd_registry.dispatch(
             text=text,
             session_id=session_id,
             channel_name=self.adapter.channel_name,
+            model=session_model,
         )
         if cmd_result is not None:
             if cmd_result.handled:
@@ -218,6 +220,7 @@ class ChannelGateway:
                 result = await agent.run(
                     user_input=text,
                     history=history or None,
+                    model=session_model,
                 )
         finally:
             await mcp_manager.close_all()

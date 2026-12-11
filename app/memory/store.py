@@ -45,6 +45,12 @@ class SQLiteSessionStore:
 
                 CREATE INDEX IF NOT EXISTS idx_messages_session_seq
                 ON messages(session_id, seq);
+
+                CREATE TABLE IF NOT EXISTS session_models (
+                    session_id TEXT PRIMARY KEY,
+                    model TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
 
@@ -141,3 +147,33 @@ class SQLiteSessionStore:
                 "DELETE FROM sessions WHERE session_id = ?", (session_id,)
             )
             return cur.rowcount > 0
+
+    def get_session_model(self, session_id: str) -> Optional[str]:
+        """Return the per-session model override, or None if using default."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT model FROM session_models WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        return str(row["model"]) if row else None
+
+    def set_session_model(self, session_id: str, model: Optional[str]) -> None:
+        """Persist or clear a per-session model override."""
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            if not model or not model.strip():
+                conn.execute(
+                    "DELETE FROM session_models WHERE session_id = ?",
+                    (session_id,),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO session_models (session_id, model, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(session_id) DO UPDATE SET
+                        model = excluded.model,
+                        updated_at = excluded.updated_at
+                    """,
+                    (session_id, model.strip(), now),
+                )

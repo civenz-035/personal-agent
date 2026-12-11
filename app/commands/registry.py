@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 from app.commands.approvals import resolve_chat_approval
 from app.commands.help import format_help
+from app.commands.model import handle_model_command, handle_reset_command
 from app.commands.policy import handle_policy_command
 from app.config import get_settings
 from app.memory import SQLiteSessionStore
@@ -39,7 +40,9 @@ Create a concise end-of-session handoff summary for this project:
 BUILTIN_DESCRIPTIONS: Dict[str, str] = {
     "help": "Show commands or category help (`/help policy`, `/help setting`, `/help workflow`)",
     "status": "Show current session status, model, and pending approvals",
-    "clear": "Clear conversation history and start fresh (aliases: /new, /reset)",
+    "clear": "Clear conversation history (alias: /new)",
+    "reset": "Reset session history & model override (or `/reset whatsapp`)",
+    "model": "Show or switch active model (`/model`, `/model <id>`, `/model default`)",
     "approve": "Approve the latest pending tool call (or `/approve <run_id>`)",
     "reject": "Reject the latest pending tool call (or `/reject <run_id>`)",
     "policy": "View or update channel DM/group/guest policies (e.g. `/policy show`)",
@@ -162,6 +165,7 @@ class CommandRegistry:
         text: str,
         session_id: str,
         channel_name: str = "chat",
+        model: Optional[str] = None,
     ) -> Optional[CommandResult]:
         """Execute a builtin command or expand a markdown prompt command."""
         parsed = self.parse(text)
@@ -170,19 +174,31 @@ class CommandRegistry:
 
         name, args = parsed
 
-        if name in {"clear", "new", "reset"}:
+        if name in {"clear", "new"}:
             SQLiteSessionStore().clear_session(session_id)
             return CommandResult(
                 handled=True,
                 reply_text="Session cleared. Starting a fresh conversation.",
             )
 
+        if name == "reset":
+            reply = await handle_reset_command(args=args, session_id=session_id)
+            return CommandResult(handled=True, reply_text=reply)
+
+        if name == "model":
+            reply = await handle_model_command(
+                args=args, session_id=session_id, active_model=model
+            )
+            return CommandResult(handled=True, reply_text=reply)
+
         if name == "help":
             return CommandResult(handled=True, reply_text=self.format_help(args))
 
         if name == "status":
             cfg = get_settings()
-            history_len = len(SQLiteSessionStore().get_history(session_id))
+            store = SQLiteSessionStore()
+            history_len = len(store.get_history(session_id))
+            effective_model = model or store.get_session_model(session_id) or cfg.model_name
             pending = [
                 p
                 for p in SQLiteApprovalStore().list_pending()
@@ -190,7 +206,7 @@ class CommandRegistry:
             ]
             reply = (
                 f"Session: `{session_id}`\n"
-                f"Model: `{cfg.model_name}`\n"
+                f"Model: `{effective_model}`\n"
                 f"Messages in history: {history_len}\n"
                 f"Pending approvals: {len(pending)}"
             )

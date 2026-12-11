@@ -815,6 +815,7 @@ async def run_agent(request: AgentRunRequest):
         text=request.prompt,
         session_id=request.session_id or "web:default",
         channel_name="web",
+        model=request.model,
     )
     if cmd_res is not None:
         if cmd_res.handled:
@@ -881,11 +882,16 @@ async def run_agent(request: AgentRunRequest):
                 run_timeout_sec=request.run_timeout_sec,
                 cancel_event=cancel_event,
             )
+            effective_model = request.model or (
+                session_store.get_session_model(request.session_id)
+                if session_store and request.session_id
+                else None
+            )
             task = asyncio.create_task(
                 agent.run(
                     user_input=effective_prompt,
                     history=trimmed_history or None,
-                    model=request.model,
+                    model=effective_model,
                     temperature=request.temperature,
                     max_tokens=request.max_tokens,
                 )
@@ -1092,6 +1098,7 @@ async def run_agent_stream(request: AgentRunRequest):
         text=request.prompt,
         session_id=request.session_id or "web:default",
         channel_name="web",
+        model=request.model,
     )
     if cmd_res is not None:
         if cmd_res.handled:
@@ -1191,12 +1198,18 @@ async def run_agent_stream(request: AgentRunRequest):
                 cancel_event=cancel_event,
             )
 
+            effective_model = request.model or (
+                session_store.get_session_model(request.session_id)
+                if session_store and request.session_id
+                else None
+            )
+
             async def _runner():
                 try:
                     return await agent.run(
                         user_input=effective_prompt,
                         history=trimmed_history or None,
-                        model=request.model,
+                        model=effective_model,
                         temperature=request.temperature,
                         max_tokens=request.max_tokens,
                     )

@@ -363,3 +363,44 @@ def test_help_categories_and_command_lookup(
     cmd_help = asyncio.run(reg.dispatch("/help git-update", session_id="s1"))
     assert cmd_help is not None and "/git-update" in (cmd_help.reply_text or "")
     get_settings.cache_clear()
+
+
+def test_model_and_reset_commands_and_web_status_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    _setup_temp_env(tmp_path, monkeypatch)
+    monkeypatch.delenv("PAR_API_TOKEN", raising=False)
+    monkeypatch.delenv("PAR_READONLY_TOKEN", raising=False)
+    get_settings.cache_clear()
+
+    reg = CommandRegistry()
+    session_id = "web_model_test"
+    SQLiteSessionStore().append_messages(
+        session_id, [{"role": "user", "content": "hello"}]
+    )
+
+    # /model switches per-session model and /status reflects it
+    m_set = asyncio.run(reg.dispatch("/model claude-3-7-sonnet", session_id=session_id))
+    assert m_set is not None and "claude-3-7-sonnet" in (m_set.reply_text or "")
+
+    st = asyncio.run(reg.dispatch("/status", session_id=session_id))
+    assert st is not None and "claude-3-7-sonnet" in (st.reply_text or "")
+
+    # Web UI /api/agent/run passes request.model to /status
+    client = TestClient(app)
+    resp = client.post(
+        "/api/agent/run",
+        json={"prompt": "/status", "session_id": session_id, "model": "ui-picked-model"},
+    )
+    assert resp.status_code == 200
+    assert "ui-picked-model" in resp.json()["answer"]
+
+    # /reset clears both history and model override
+    rst = asyncio.run(reg.dispatch("/reset", session_id=session_id))
+    assert rst is not None and "cleared" in (rst.reply_text or "").lower()
+    assert SQLiteSessionStore().get_history(session_id) == []
+    assert SQLiteSessionStore().get_session_model(session_id) is None
+    get_settings.cache_clear()
