@@ -44,6 +44,39 @@ Health check:
 curl http://127.0.0.1:8000/api/health
 ```
 
+### Deploy on the Linux box (LightSail + systemd)
+
+The host `dice-lab` keeps the repo at `/mnt/data/projects/personal-agent`, **not** under `/home/ubuntu`. One command does the whole deploy:
+
+```bash
+cd /mnt/data/projects/personal-agent
+./deploy/deploy_lightsail.sh
+```
+
+It pulls `master`, refreshes `.venv`, warns about duplicate keys or trailing commas in `.env`, runs the tests, installs `deploy/personal-agent.service` when it changed, restarts the unit, then health-checks it.
+
+The unit hard-codes real paths, so update it whenever the repo moves:
+
+| Setting | Value |
+| --- | --- |
+| `WorkingDirectory` | `/mnt/data/projects/personal-agent` |
+| `EnvironmentFile` | `/mnt/data/projects/personal-agent/.env` |
+| `ExecStart` | `.venv/bin/python -m uvicorn app.main:app --host ${APP_HOST} --port ${APP_PORT}` |
+
+Systemd gotchas that each cost a debug session:
+
+- `Environment=` lines placed before `EnvironmentFile=` act as defaults; the file wins.
+- Duplicate keys in `.env`: the **last** one wins. A trailing comma (`APP_HOST=100.119.5.0,`) is not stripped and becomes an invalid bind address.
+- `APP_ENV=production` with an empty `PAR_API_TOKEN` fails validation at startup and crash-loops. A tailnet-only box without auth uses `APP_ENV=development`.
+- `Failed to load environment files: No such file or directory` usually means the paths in the unit are wrong, not that `.env` is broken.
+
+Logs and status:
+
+```bash
+sudo journalctl -u personal-agent -n 50 -o cat
+systemctl status personal-agent
+```
+
 ## Configuration
 
 All settings are read by `app.config.AppSettings`. The process takes one settings snapshot when the application starts.

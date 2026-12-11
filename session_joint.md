@@ -17,11 +17,11 @@ python -m pytest                    # baseline ล่าสุด: 88 passed
 - ถ้าแก้ JS/CSS แล้วหน้าไม่เปลี่ยน → `Ctrl+F5` (static ถูก cache)
 - ถ้าแก้ Python แล้ว server ค้าง/ไม่ reload → ปิด process ที่ port 8000 แล้ว `./run.ps1` ใหม่
 
-## ภาพรวมสถานะปัจจุบัน (M0–M10 + M13 เสร็จแล้ว)
+## ภาพรวมสถานะปัจจุบัน (M0–M16 + Channel Gateway เสร็จแล้ว)
 
 - **Workspace:** `C:\Users\User\personal-agent` (Python 3.9.13 — **ห้ามใช้ PEP 604 `X | Y`**, ใช้ `Optional[X]` / `Union`), FastAPI, SQLite
 - **Model proxy:** `http://100.119.5.0:4098` (OpenAI-compatible Bedrock Mantle proxy), default `deepseek.v3.1`
-- **Tests:** **63 passed** (`tests/` ใช้ scripted/mocked providers ไม่ต้องต่อ proxy จริง; ล่าสุดหลัง M10)
+- **Tests:** **88 passed** (`tests/` ใช้ scripted/mocked providers ไม่ต้องต่อ proxy จริง; ล่าสุดหลัง M16)
 - **M8 (AuthN & RBAC):** `app/security/auth.py` — `PAR_API_TOKEN` (`ADMIN`), `PAR_READONLY_TOKEN` (`READER`); ถ้าไม่ตั้งค่า = open local dev mode; Web UI ส่ง `Bearer` header และ prompt ถาม token เมื่อเจอ `401`
 - **M9 (Run Lifecycle):** `app/core/lifecycle.py` (`RunManager`), `run_timeout_sec`, `POST /api/agent/runs/{run_id}/cancel`, `RunCommandTool` cleanup on `CancelledError`, และ `POST /api/agent/approvals/{run_id}/stream` (SSE resume)
 - **M13 (Model Catalog):** `BedrockMantleProvider.list_models()`, `GET /api/agent/models` (พร้อม fallback), และ Model Picker (`#model-select`) ในเมนูตั้งค่าของ Web UI
@@ -45,7 +45,24 @@ python -m pytest                    # baseline ล่าสุด: 88 passed
 | `app/api/routes/agent.py` | HTTP & SSE endpoints ทั้งหมดของ agent |
 | `web/` | `index.html`, `css/app.css`, `js/app.js` (static offline UI; อย่าทำลาย `100dvh` no-page-scroll & `autoFollow`) |
 
-## เป้าหมายรอบถัดไป: M11 – M12 (ทำทีละด่าน)
+## Deploy บน dice-lab (LightSail + systemd) — แก้แล้ว 11 ธ.ค. 2026
+
+คำสั่งเดียวจบ:
+```bash
+ssh dice-lab
+cd /mnt/data/projects/personal-agent && ./deploy/deploy_lightsail.sh
+```
+
+**สาเหตุที่ service ล้ม (แก้แล้วทั้ง 3 ข้อ):**
+1. unit ชี้ `/home/ubuntu/personal-agent` ซึ่ง**ไม่มีอยู่จริง** (repo อยู่ `/mnt/data/projects/personal-agent`) → systemd ฟ้อง `Failed to load environment files: No such file or directory` แล้ว restart วน 2,868 ครั้ง
+2. `.env` มี key ซ้ำท้ายไฟล์ และมี**จุลภาคต่อท้ายค่า** (`APP_HOST=100.119.5.0,`) → bind address พัง
+3. `.env` มี `PAR_API_TOKEN=<secret>` (placeholder ที่ถูก paste มา) → token ปลอม
+
+**สถานะปัจจุบัน:** `active (running)`, bind `100.119.5.0:8000`, health 200, `/ui/` 200, `/api/agent/models` 200, chat ผ่าน proxy ตอบได้จริง
+**ไฟล์ที่แก้:** `deploy/personal-agent.service` (path จริง + `Environment=` default ก่อน `EnvironmentFile=`), `deploy/deploy_lightsail.sh` (ติดตั้ง unit อัตโนมัติเมื่อเปลี่ยน, เตือน key ซ้ำ/จุลภาค, health check ท้ายสคริปต์)
+**ข้อควรรู้:** `APP_ENV=production` + `PAR_API_TOKEN` ว่าง = startup validation fail → crash loop; กล่องนี้ใช้ `development` (tailnet only, ไม่มี auth)
+
+## บันทึกการออกแบบ: M11 – M12 (เสร็จแล้ว — เก็บไว้อ้างอิง)
 
 ### 1. M11 — Memory Architecture (`app/memory/`)
 - แยก **Short-term Memory** (`SQLiteSessionStore` ที่มีอยู่) ออกจาก **Long-term Memory** (`data/memory.db`)
