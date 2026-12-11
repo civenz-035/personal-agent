@@ -8,13 +8,16 @@
  *   npm start         # Run compiled version
  */
 
+import { config } from 'dotenv';
+config(); // Load .env file
+
 import { createServer, type IncomingMessage, type ServerResponse } from 'http';
 import { BaileysClient } from './baileys-client.js';
 import { AgentBridge } from './agent-bridge.js';
 import type { GatewayConfig, WhatsAppMessage } from './types.js';
 
 // Configuration from environment
-const config: GatewayConfig = {
+const gatewayConfig: GatewayConfig = {
   agentWsUrl: process.env.AGENT_WS_URL || 'ws://localhost:8765',
   agentApiUrl: process.env.AGENT_API_URL || 'http://localhost:8765',
   sessionPath: process.env.SESSION_PATH || './auth_info_baileys',
@@ -30,8 +33,8 @@ console.log('  WhatsApp Gateway for Personal-Agent');
 console.log('========================================\n');
 
 // Initialize components
-const baileys = new BaileysClient(config);
-const bridge = new AgentBridge(config);
+const baileys = new BaileysClient(gatewayConfig);
+const bridge = new AgentBridge(gatewayConfig);
 
 // Connect to Personal-Agent
 bridge.connect();
@@ -177,9 +180,9 @@ process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
 console.log('\n📌 Configuration:');
-console.log(`   Agent API: ${config.agentApiUrl}`);
-console.log(`   Agent WS:  ${config.agentWsUrl}`);
-console.log(`   Session:   ${config.sessionPath}`);
+console.log(`   Agent API: ${gatewayConfig.agentApiUrl}`);
+console.log(`   Agent WS:  ${gatewayConfig.agentWsUrl}`);
+console.log(`   Session:   ${gatewayConfig.sessionPath}`);
 console.log(`   Gateway:   http://localhost:${GATEWAY_PORT}`);
-console.log(`   Allowed:   ${config.allowedSenders.length > 0 ? config.allowedSenders.join(', ') : 'All'}`);
+console.log(`   Allowed:   ${gatewayConfig.allowedSenders.length > 0 ? gatewayConfig.allowedSenders.join(', ') : 'All'}`);
 console.log('');
