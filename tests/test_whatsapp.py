@@ -31,22 +31,23 @@ class TestWhatsAppProvider:
         assert provider.channel_id == "test-channel"
         assert provider.api_key == "test-key"
     
-    @pytest.mark.asyncio
-    async def test_initialize_not_configured(self):
+    def test_initialize_not_configured(self):
         """Initialize returns False when not fully configured."""
         provider = WhatsAppProvider()
-        result = await provider.initialize()
+        # Sync wrapper for async method
+        import asyncio
+        result = asyncio.run(provider.initialize())
         assert result is False
     
-    @pytest.mark.asyncio
-    async def test_initialize_configured(self):
+    def test_initialize_configured(self):
         """Initialize returns True when configured."""
         config = {
             "channel_id": "test-channel",
             "api_key": "test-key"
         }
         provider = WhatsAppProvider(config)
-        result = await provider.initialize()
+        import asyncio
+        result = asyncio.run(provider.initialize())
         assert result is True
     
     def test_verify_webhook_success(self):
@@ -135,25 +136,25 @@ class TestWhatsAppRoutes:
 class TestWhatsAppTools:
     """Test WhatsApp tools."""
     
-    @pytest.mark.asyncio
-    async def test_get_whatsapp_status_not_configured(self):
+    def test_get_whatsapp_status_not_configured(self):
         """Status check when not configured."""
+        import asyncio
         from app.tools.builtin.whatsapp_tools import get_whatsapp_status
         
-        result = await get_whatsapp_status()
+        result = asyncio.run(get_whatsapp_status())
         assert result["configured"] is False
         assert result["channel_id"] is False
         assert result["api_key"] is False
     
-    @pytest.mark.asyncio
-    async def test_send_whatsapp_message_not_configured(self):
+    def test_send_whatsapp_message_not_configured(self):
         """Send message when not configured returns error."""
+        import asyncio
         from app.tools.builtin.whatsapp_tools import send_whatsapp_message
         
-        result = await send_whatsapp_message(
+        result = asyncio.run(send_whatsapp_message(
             phone_number="+66812345678",
             message="Test"
-        )
+        ))
         assert result["success"] is False
         assert "not configured" in result["error"].lower()
 
