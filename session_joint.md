@@ -4,9 +4,9 @@
 > ไฟล์นี้คือจุดเริ่มงานของ session ใหม่ — อ่านแล้วทำงานต่อได้เลย ไม่ต้องเดา
 
 <!-- HANDOFF:FACTS:START -->
-> **อัปเดตล่าสุด:** 2026-12-11 20:11 · commit `32aaab4` (master)
-> **ไฟล์ค้างแก้:** 0 · **commit ล่าสุด:** docs: refresh handoff facts block
-> **tests:** 107 passed
+> **อัปเดตล่าสุด:** 2026-12-11 22:38 · commit `05eaac8` (master)
+> **ไฟล์ค้างแก้:** 0 · **commit ล่าสุด:** fix: Remove WebSocket - use REST API only for Agent connection
+> **tests:** 123 passed
 <!-- HANDOFF:FACTS:END -->
 
 ## เปิด session ใหม่ ทำ 4 อย่างนี้ (60 วินาที)
@@ -26,11 +26,12 @@ python -m pytest -q                    # baseline ต้องเขียว
 ## สถานะปัจจุบัน (เสร็จแล้ว)
 
 - **Core:** M0–M16 ครบ — AgentLoop, tools, memory (short/long), skills, mesh, HITL approval, traces, lifecycle/cancel, streaming
-- **ช่องทาง:** Web UI + WhatsApp Channel Gateway (`app/channels/`)
+- **ช่องทาง:** Web UI + WhatsApp Channel Gateway (`app/channels/`) — รองรับทั้ง WhatsApp Cloud API (Official) และ Baileys (Unofficial)
+- **WhatsApp Gateway:** Node.js gateway (`whatsapp-gateway/`) ใช้ Baileys เชื่อมที่ `http://100.119.5.0:8000/api/channels/baileys/webhook`
 - **Persona:** `SOUL.md` + `AGENTS.md` ใน `data/prompts/` แก้จาก UI ได้ (hot reload, เพดาน 8,000 ตัวอักษร)
 - **UI:** ธีมเทา OpenCode, ไม่มี page scroll, stream token, markdown, approval drawer, composer มี `+` แนบไฟล์ workspace (ส่งเป็น `workspace_context`) + model picker ในตัว, prompt editor
 - **ความจำฝั่ง UI:** เปิดกลับมาที่ session ล่าสุด + จำ model / step / mesh / sidebar (`localStorage`)
-- **Deploy:** `dice-lab` (LightSail) รันด้วย systemd, deploy คำสั่งเดียว — Windows กับ dice-lab ใช้โค้ดชุดเดียวกันแล้ว (107 tests ผ่านทั้งคู่)
+- **Deploy:** `dice-lab` (LightSail) รันด้วย systemd, deploy คำสั่งเดียว — Windows กับ dice-lab ใช้โค้ดชุดเดียวกันแล้ว (123 tests ผ่านทั้งคู่)
 
 ## บริการที่รันอยู่
 
@@ -41,12 +42,13 @@ python -m pytest -q                    # baseline ต้องเขียว
 
 ## ต้องทำด่วน (ทำก่อนฟีเจอร์ใหม่)
 
-1. **ยังไม่มี login** — ใครอยู่ใน tailnet เข้าได้และสั่ง agent รัน tool ได้ (ทั้ง 2 เครื่อง) → จำกัดด้วย Tailscale ACL หรือทำหน้าใส่ token ใน UI
-2. **แยกไฟล์ใหญ่ 2 ไฟล์ก่อนเพิ่มของใหม่** — `web/js/app.js` (~1,250 บรรทัด), `app/api/routes/agent.py` (~1,200) แยกแบบไม่เปลี่ยนพฤติกรรม แล้วค่อยต่อฟีเจอร์ (ดู `AGENTS.md`)
-3. **draft ข้อความยังหาย** เมื่อ reload — ถ้าจะทำ ควรทำพร้อม rename session (ทั้งคู่เป็นงานฝั่ง UI store)
+1. **WhatsApp Gateway session หาย** — ต้องลบ `auth_info_baileys/` และสแกน QR ใหม่ แต่เจอ error 401 (Connection Failure) → อาจต้องใช้เบอร์ใหม่หรือรอ WhatsApp unlock
+2. **ยังไม่มี login** — ใครอยู่ใน tailnet เข้าได้และสั่ง agent รัน tool ได้ (ทั้ง 2 เครื่อง) → จำกัดด้วย Tailscale ACL หรือทำหน้าใส่ token ใน UI
+3. **แยกไฟล์ใหญ่ 2 ไฟล์ก่อนเพิ่มของใหม่** — `web/js/app.js` (~1,250 บรรทัด), `app/api/routes/agent.py` (~1,200) แยกแบบไม่เปลี่ยนพฤติกรรม แล้วค่อยต่อฟีเจอร์ (ดู `AGENTS.md`)
 
 ## ปัญหา / ข้อจำกัดที่รู้อยู่
 
+- **WhatsApp Baileys 401 error:** Session ถูก revoke หรือ banned → ต้องสแกน QR ใหม่ หรืออาจต้องใช้เบอร์ใหม่ (Unofficial API risk)
 - **Proxy ไม่มี auth:** `http://100.119.5.0:4098` เปิด `/shutdown` ได้ ใครใน tailnet ก็เรียกได้ — อย่า expose ออกนอก tailnet
 - **โมเดลบางตัวหลอน tool:** `deepseek.v3.1` บางครั้งอ้างว่าสร้างไฟล์แล้วโดยไม่เรียก tool → ดู worklog ว่ามี `tool_call` จริงหรือไม่
 - **Approve endpoint เป็น blocking** (`POST /api/agent/approvals/{run_id}`) — ไม่มี SSE ระหว่าง resume
@@ -112,6 +114,13 @@ python -m pytest -q                    # baseline ต้องเขียว
 
 ## Changelog (ใหม่ → เก่า)
 
+- `05eaac8` WhatsApp Gateway: ลบ WebSocket, ใช้ REST API only (`whatsapp-gateway/src/agent-bridge.ts`)
+- `13b55b2` WhatsApp Gateway: เปลี่ยน default URL เป็น `100.119.5.0:8000`
+- `61a2b4c` WhatsApp Gateway: เก็บ full JID format สำหรับ sending messages
+- `0bf655e` WhatsApp Gateway: เพิ่ม `pino-pretty` dependency
+- `e70015d` WhatsApp Gateway: เปลี่ยนจาก `ts-node` เป็น `tsx`
+- `b0aae15` feat: Add WhatsApp Gateway (Baileys) integration — Node.js gateway + BaileysAdapter + endpoints
+- `f2968da` fix: test_whatsapp.py ใช้ `asyncio.run()` แทน `pytest.mark.asyncio`
 - `9a7b236` composer: ปุ่ม `+` แนบไฟล์ workspace + model picker ในกล่องพิมพ์ (`web/js/composer.js`, `app/api/routes/workspace.py`, `GET /api/agent/workspace/file`)
 - `2fe7153` config ขยาย `$HOME`/`~` ใน `WORKSPACE_ROOT`, `SKILLS_DIR`, `PLUGINS_DIR` (systemd ไม่ขยายให้)
 - `32aaab4` docs: handoff block
