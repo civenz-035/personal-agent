@@ -1,97 +1,117 @@
 # Session handoff — Personal Agent Runtime
 
 > **กติกาการจัดโค้ด:** อ่าน `AGENTS.md` ก่อนเพิ่มฟีเจอร์ (1 ฟีเจอร์ = 1 โมดูล, ไฟล์ไม่เกิน ~600 บรรทัด, ห้ามทำ UI พัง)
+> ไฟล์นี้คือจุดเริ่มงานของ session ใหม่ — อ่านแล้วทำงานต่อได้เลย ไม่ต้องเดา
 
-> ไฟล์นี้คือจุดเริ่มงานสำหรับ fresh session — ครบทุก Milestone (**M0–M16 + Channel Gateway**) แล้ว พร้อม deploy บน Lightsail (`dice-lab`)
-> อัปเดตล่าสุด: 11 ธ.ค. 2026 (หลังจบ M8–M16 + Channel Gateway WhatsApp)
+<!-- HANDOFF:FACTS:START -->
+> **อัปเดตล่าสุด:** 2026-12-11 17:00 · commit `c16501a` (master)
+> **ไฟล์ค้างแก้:** 2 · **commit ล่าสุด:** docs: add code organization rules for future features
+> **tests:** 98 passed
+<!-- HANDOFF:FACTS:END -->
 
-## เริ่มงานใน 60 วินาที
+## เปิด session ใหม่ ทำ 4 อย่างนี้ (60 วินาที)
 
 ```powershell
 cd C:\Users\User\personal-agent
-git status --short
-python -m pytest                    # baseline ล่าสุด: 88 passed
-./run.ps1                           # เปิด http://100.69.181.45:8000/ui/
+python scripts/handoff.py --check      # block ตรงกับ commit ล่าสุดไหม
+python -m pytest -q                    # baseline ต้องเขียว
+./run.ps1                              # เปิด http://100.69.181.45:8000/ui/
 ```
 
-- เปิด UI: <http://100.69.181.45:8000/ui/> (Tailscale IP ของ node `window`)
-- ถ้า `127.0.0.1:8000` ไม่ตอบ = ถูกต้อง เพราะ `.env` bind เฉพาะ Tailscale IP
-- ถ้าแก้ JS/CSS แล้วหน้าไม่เปลี่ยน → `Ctrl+F5` (static ถูก cache)
-- ถ้าแก้ Python แล้ว server ค้าง/ไม่ reload → ปิด process ที่ port 8000 แล้ว `./run.ps1` ใหม่
+1. ถ้า `--check` ฟ้อง stale → `git log --oneline -5` ดูว่ามีอะไรเปลี่ยนหลัง block
+2. อ่านหัวข้อ **ต้องทำด่วน** ด้านล่าง แล้วเริ่มจากข้อ 1
+3. ถ้าแก้ JS/CSS แล้วหน้าไม่เปลี่ยน → `Ctrl+F5` (static ถูก cache)
+4. ถ้า `127.0.0.1:8000` ไม่ตอบ = ถูกต้อง เพราะ bind เฉพาะ Tailscale IP
 
-## ภาพรวมสถานะปัจจุบัน (M0–M16 + Channel Gateway เสร็จแล้ว)
+## สถานะปัจจุบัน (เสร็จแล้ว)
 
-- **Workspace:** `C:\Users\User\personal-agent` (Python 3.9.13 — **ห้ามใช้ PEP 604 `X | Y`**, ใช้ `Optional[X]` / `Union`), FastAPI, SQLite
-- **Model proxy:** `http://100.119.5.0:4098` (OpenAI-compatible Bedrock Mantle proxy), default `deepseek.v3.1`
-- **Tests:** **88 passed** (`tests/` ใช้ scripted/mocked providers ไม่ต้องต่อ proxy จริง; ล่าสุดหลัง M16)
-- **M8 (AuthN & RBAC):** `app/security/auth.py` — `PAR_API_TOKEN` (`ADMIN`), `PAR_READONLY_TOKEN` (`READER`); ถ้าไม่ตั้งค่า = open local dev mode; Web UI ส่ง `Bearer` header และ prompt ถาม token เมื่อเจอ `401`
-- **M9 (Run Lifecycle):** `app/core/lifecycle.py` (`RunManager`), `run_timeout_sec`, `POST /api/agent/runs/{run_id}/cancel`, `RunCommandTool` cleanup on `CancelledError`, และ `POST /api/agent/approvals/{run_id}/stream` (SSE resume)
-- **M13 (Model Catalog):** `BedrockMantleProvider.list_models()`, `GET /api/agent/models` (พร้อม fallback), และ Model Picker (`#model-select`) ในเมนูตั้งค่าของ Web UI
-- **M10 (Context Engineering):** `ContextManager` ประกอบ Core Rules / Workspace / Memory / Earlier Conversation Summary เป็น system prompt, จำกัด context ตามงบ system/memory/history, summarize history เก่าเมื่อเกิน threshold และ cap tool output; `AgentRunRequest` รับ `workspace_context` / `memory_context`; ข้อความ history ดิบถูกส่งให้ assembler ก่อนตัดงบ และ approval resume คง context เดิม
+- **Core:** M0–M16 ครบ — AgentLoop, tools, memory (short/long), skills, mesh, HITL approval, traces, lifecycle/cancel, streaming
+- **ช่องทาง:** Web UI + WhatsApp Channel Gateway (`app/channels/`)
+- **Persona:** `SOUL.md` + `AGENTS.md` ใน `data/prompts/` แก้จาก UI ได้ (hot reload, เพดาน 8,000 ตัวอักษร)
+- **UI:** ธีมเทา OpenCode, ไม่มี page scroll, stream token, markdown, approval drawer, model picker, prompt editor
+- **ความจำฝั่ง UI:** เปิดกลับมาที่ session ล่าสุด + จำ model / step / mesh / sidebar (`localStorage`)
+- **Deploy:** `dice-lab` (LightSail) รันด้วย systemd, deploy คำสั่งเดียว
 
-## โครงสร้างไฟล์สำคัญ
+## บริการที่รันอยู่
+
+| เครื่อง | URL | โหมด |
+|---|---|---|
+| `window` (Windows) | <http://100.69.181.45:8000/ui/> | dev, uvicorn `--reload` ผ่าน `run.ps1` |
+| `dice-lab` (LightSail) | <http://100.119.5.0:8000/ui/> | production, `personal-agent.service` (systemd) |
+
+## ต้องทำด่วน (ทำก่อนฟีเจอร์ใหม่)
+
+1. **ยังไม่มี login** — ใครอยู่ใน tailnet เข้าได้และสั่ง agent รัน tool ได้ (ทั้ง 2 เครื่อง) → จำกัดด้วย Tailscale ACL หรือทำหน้าใส่ token ใน UI
+2. **แยกไฟล์ใหญ่ 2 ไฟล์ก่อนเพิ่มของใหม่** — `web/js/app.js` (~1,300 บรรทัด), `app/api/routes/agent.py` (~1,200) แยกแบบไม่เปลี่ยนพฤติกรรม แล้วค่อยต่อฟีเจอร์ (ดู `AGENTS.md`)
+3. **draft ข้อความยังหาย** เมื่อ reload — ถ้าจะทำ ควรทำพร้อม rename session (ทั้งคู่เป็นงานฝั่ง UI store)
+
+## ปัญหา / ข้อจำกัดที่รู้อยู่
+
+- **Proxy ไม่มี auth:** `http://100.119.5.0:4098` เปิด `/shutdown` ได้ ใครใน tailnet ก็เรียกได้ — อย่า expose ออกนอก tailnet
+- **โมเดลบางตัวหลอน tool:** `deepseek.v3.1` บางครั้งอ้างว่าสร้างไฟล์แล้วโดยไม่เรียก tool → ดู worklog ว่ามี `tool_call` จริงหรือไม่
+- **Approve endpoint เป็น blocking** (`POST /api/agent/approvals/{run_id}`) — ไม่มี SSE ระหว่าง resume
+- **ข้อมูลแยกต่อเครื่อง:** `data/sessions.db` และ `data/prompts/` ของ Windows กับ dice-lab ไม่แชร์กัน
+- **localStorage ผูกกับ origin:** `100.69.181.45:8000` กับ `100.119.5.0:8000` คนละที่เก็บ การตั้งค่าไม่ sync
+- **Windows Python 3.9.13:** ใช้ `Optional[...]`, `List[...]` เท่านั้น ห้าม `X | None`
+- **Static cache:** แก้ JS/CSS แล้วต้อง `Ctrl+F5`
+
+## Backlog (เรียงตามลำดับที่ควรทำ)
+
+1. แยก `app.js` → `sessions.js` / `stream.js` / `approvals.js` / `settings.js` (ES modules, ไม่มี build step)
+2. แยก `agent.py` → `run.py` / `sessions.py` / `tools.py` / `prompt.py`
+3. Draft persistence + rename session + export แชท (JSON/MD)
+4. หน้า Settings: จัดการ token, ดู path/DB, health ของ proxy
+5. Auth แบบจริงจัง (ถ้าจะเปิดนอก tailnet)
+6. WhatsApp: หน้าตั้งค่า channel จาก UI
+
+## แผนที่ไฟล์สำคัญ
 
 | ไฟล์ | หน้าที่ |
 |---|---|
-| `app/config.py` | `AppSettings.from_env()` (รวม `PAR_API_TOKEN`, `PAR_READONLY_TOKEN`) |
-| `app/core/agent.py` | `AgentLoop`: `run` / `run_stream` / `resume`, `run_timeout_sec`, `cancel_event`, token streaming, security gate |
-| `app/core/lifecycle.py` | `RunManager` + `get_run_manager()` ติดตาม/ยกเลิก run ที่กำลังทำงาน |
-| `app/core/types.py` | `AgentEvent` (`run_started`, `step_started`, `token`, `tool_call`, `tool_result`, `awaiting_approval`, `final_answer`, `max_steps`, `cancelled`, `timeout`, `error`), `AgentStep`, `AgentResult` |
-| `app/providers/bedrock_mantle.py` | `complete()`, `complete_stream()`, `list_models()` |
-| `app/memory/store.py` | `SQLiteSessionStore` (short-term conversation history ต่อ `session_id`) |
-| `app/memory/context.py` | `ContextManager` (layered prompt assembly, per-section context budgets, auto-summarization, safe history trimming, tool output cap) |
-| `app/tools/builtin/` | `get_current_time`, `calculator`, `read_file`, `write_file`, `list_dir`, `search_text`, `run_command` |
-| `app/security/` | `auth.py` (`Role`, `require_auth`), `policy.py` (`RiskLevel`, `SecurityPolicy`), `approvals.py` (`SQLiteApprovalStore`) |
-| `app/observability/` | `retry.py` (`RetryPolicy`), `tracer.py` (`SQLiteTraceStore`) |
-| `app/mesh/` | `profiles.py` (`AgentMeshRegistry`), `delegate.py` (`DelegateTaskTool`) |
-| `app/api/routes/agent.py` | HTTP & SSE endpoints ทั้งหมดของ agent |
-| `web/` | `index.html`, `css/app.css`, `js/app.js` (static offline UI; อย่าทำลาย `100dvh` no-page-scroll & `autoFollow`) |
+| `app/core/agent.py` | `AgentLoop`: run / run_stream / resume, streaming, security gate |
+| `app/core/prompt_files.py` | โหลด/เขียน `SOUL.md`, `AGENTS.md`, เพดานขนาด, hot reload |
+| `app/core/lifecycle.py` | `RunManager` (track/cancel run) |
+| `app/api/routes/agent.py` | HTTP + SSE ทั้งหมด (ใหญ่ — รอแยก) |
+| `app/providers/bedrock_mantle.py` | `complete`, `complete_stream`, `list_models` |
+| `app/memory/` | short-term (`store.py`), long-term (`long_term.py`), context (`context.py`) |
+| `app/tools/builtin/` | file / shell / calculator / time / memory / skill tools |
+| `app/security/` | auth (RBAC), policy (risk), approvals (SQLite) |
+| `web/index.html`, `web/css/app.css`, `web/js/app.js` | UI static (ไม่มี build/CDN) |
+| `deploy/` | `personal-agent.service` + `deploy_lightsail.sh` |
+| `scripts/handoff.py` | อัปเดต block สถานะในไฟล์นี้ |
+| `AGENTS.md` | กติกาการจัดโค้ด + invariants |
 
-## System prompt จากไฟล์ + หน้า Settings (ทำแล้ว 11 ธ.ค. 2026)
+## UI invariants (ห้ามทำพัง)
 
-- `app/core/prompt_files.py` — โหลด `SOUL.md` (ตัวตน/ภาษา/โทน) + `AGENTS.md` (กติกางาน) จาก `PROMPTS_DIR` (ค่าเริ่มต้น `data/prompts`, git-ignored) ต่อท้าย `DEFAULT_SYSTEM_PROMPT`
-- hot reload ตาม mtime/size → แก้ใน UI แล้วมีผล run ถัดไป ไม่ต้อง restart; เพดาน 8,000 ตัวอักษร
-- UI: ตั้งค่า → "แก้ system prompt (SOUL / AGENTS)" เปิด modal มีแท็บ 2 ไฟล์, นับตัวอักษร, เตือน "ยังไม่บันทึก", ปุ่มโหลดใหม่/บันทึก
-- API: `GET /api/agent/prompt` (READER), `PUT /api/agent/prompt` (ADMIN) body `{file, content}`
-- กัน agent เขียน prompt ตัวเอง: `write_file` ปฏิเสธ path ใน `data/prompts/`, `run_command` ปฏิเสธคำสั่งที่อ้างถึงโฟลเดอร์นี้ (best-effort)
-- tests: `tests/test_prompt_files.py` (9 เคส) — รวมถึงพิสูจน์ว่า SOUL.md ถูกส่งเข้า system prompt จริง
-- พิสูจน์สด: ใส่คำสั่งใน SOUL.md → `POST /api/agent/run` ตอบ `PROMPT-OK` ตรงตามที่สั่ง
+- หน้าเว็บไม่ scroll (`100dvh`) — scroll เฉพาะ `#chat`
+- `autoFollow`: ผู้ใช้เลื่อนขึ้นแล้วห้ามกระตุกกลับ
+- ข้อความ stream ผ่าน `requestAnimationFrame` + caret
+- ไม่มี framework / bundler / CDN
+- เมนูใหม่ให้อยู่ใน Settings หรือ sidebar ไม่เพิ่มปุ่มบน top bar
 
-## Deploy บน dice-lab (LightSail + systemd) — แก้แล้ว 11 ธ.ค. 2026
+## Workflow
 
-คำสั่งเดียวจบ:
-```bash
-ssh dice-lab
-cd /mnt/data/projects/personal-agent && ./deploy/deploy_lightsail.sh
-```
+- **แก้โค้ด:** วิเคราะห์ → แก้ → รัน pytest → เช็คในเบราว์เซอร์จริง (console error = 0)
+- **Tests:** `python -m pytest -q` ต้องเขียวทั้ง Windows และ dice-lab
+- **Deploy:** `ssh dice-lab 'cd /mnt/data/projects/personal-agent && ./deploy/deploy_lightsail.sh'`
+- **ปิด session:** ดูหัวข้อถัดไป (ห้ามข้าม)
 
-**สาเหตุที่ service ล้ม (แก้แล้วทั้ง 3 ข้อ):**
-1. unit ชี้ `/home/ubuntu/personal-agent` ซึ่ง**ไม่มีอยู่จริง** (repo อยู่ `/mnt/data/projects/personal-agent`) → systemd ฟ้อง `Failed to load environment files: No such file or directory` แล้ว restart วน 2,868 ครั้ง
-2. `.env` มี key ซ้ำท้ายไฟล์ และมี**จุลภาคต่อท้ายค่า** (`APP_HOST=100.119.5.0,`) → bind address พัง
-3. `.env` มี `PAR_API_TOKEN=<secret>` (placeholder ที่ถูก paste มา) → token ปลอม
+## ปิด session (Handoff) — 3 นาที
 
-**สถานะปัจจุบัน:** `active (running)`, bind `100.119.5.0:8000`, health 200, `/ui/` 200, `/api/agent/models` 200, chat ผ่าน proxy ตอบได้จริง
-**ไฟล์ที่แก้:** `deploy/personal-agent.service` (path จริง + `Environment=` default ก่อน `EnvironmentFile=`), `deploy/deploy_lightsail.sh` (ติดตั้ง unit อัตโนมัติเมื่อเปลี่ยน, เตือน key ซ้ำ/จุลภาค, health check ท้ายสคริปต์)
-**ข้อควรรู้:** `APP_ENV=production` + `PAR_API_TOKEN` ว่าง = startup validation fail → crash loop; กล่องนี้ใช้ `development` (tailnet only, ไม่มี auth)
+สั่ง `/handoff` ใน OpenCode (หรือทำมือตามลำดับนี้):
 
-## บันทึกการออกแบบ: M11 – M12 (เสร็จแล้ว — เก็บไว้อ้างอิง)
+1. `python scripts/handoff.py --write --tests` → อัปเดต block วัน/commit/จำนวน test
+2. แก้ 3 หัวข้อเฉพาะเมื่อมีอะไรเปลี่ยน: **สถานะปัจจุบัน**, **ปัญหา/ข้อจำกัด**, **ต้องทำด่วน**
+3. `git add -A && git commit -m "..." && git push`
+4. ถ้าทิ้งงานค้าง: จดไว้ใน **ต้องทำด่วน** พร้อม path ไฟล์ที่แตะ
 
-### 1. M11 — Memory Architecture (`app/memory/`)
-- แยก **Short-term Memory** (`SQLiteSessionStore` ที่มีอยู่) ออกจาก **Long-term Memory** (`data/memory.db`)
-- เก็บ User Facts / Preferences / Episodic Summaries ข้าม session
-- ค้นคืนด้วย **SQLite FTS5** (keyword/BM25 search เร็วและไม่ต้องพึ่ง Vector DB ภายนอก) + ให้ Agent มี tool หรือ auto-recall ใน Context Assembler (M10)
+> เป้าหมาย: session ใหม่เปิดมาแล้วทำงานต่อได้ทันที โดยไม่ต้องถามพี่โจว่า "เมื่อวานทำถึงไหน"
 
-### 2. M12 — Skills System (`app/skills/` + `skills/`)
-- โหลดชุดทักษะเฉพาะทาง (`SKILL.md` ที่มี frontmatter `name`, `description`, `triggers`) แบบ **Progressive Disclosure**:
-  - ส่งเฉพาะชื่อ+คำอธิบายสั้นๆ เข้า Context (ประหยัด token)
-  - ให้ Agent โหลดเนื้อหาเต็มของ Skill เฉพาะเมื่อตรงกับงานที่ทำ
+## Changelog (ใหม่ → เก่า)
 
-## ข้อควรระวัง / หมายเหตุ
-
-- **Python 3.9.13:** ใช้ `Optional[...]`, `List[...]`, `Dict[...]` เท่านั้น ห้ามใช้ `str | None`
-- **UI constraints:** ห้ามมี scroll ของหน้าเว็บ (`100dvh`), scroll เฉพาะ `#chat`, ห้ามเพิ่มขนาดตัวอักษรเกิน 13.5px/lh 1.45, อย่าเปิด `PAR_API_TOKEN` ทิ้งไว้โดยไม่แจ้งผู้ใช้
-- **Proxy safety:** `http://100.119.5.0:4098` แชร์ใช้งานกับ Hermes — ใน unit tests ให้ใช้ scripted/mocked providers เสมอ
-- **DB cleanup (ถ้าต้องการล้างข้อมูลทดสอบ):**
-  ```powershell
-  python -c "from app.memory.store import SQLiteSessionStore; s=SQLiteSessionStore(); [s.clear_session(r['session_id']) for r in s.list_sessions()]"
-  ```
+- `85cca34` UI จำการตั้งค่า + เปิด session ล่าสุดกลับมาอัตโนมัติ
+- `c16501a` เพิ่ม `AGENTS.md` (กติกาจัดโค้ด) + handoff block
+- `85d1d3f` prompt จากไฟล์ `SOUL.md` / `AGENTS.md` + หน้า Settings
+- `045ab11`, `d4b487b`, `3de394a` แก้ deploy (dev req, exec bit) + test ให้รันได้ทั้ง Linux/Windows
+- `0a531dc`, `6fb1d9f` แก้ deploy systemd (path `/mnt/data/...`, `.env` ซ้ำ/จุลภาค) + เอกสาร
+- `708c263` เขียน handoff ใหม่ + ลบไฟล์ทดสอบชั่วคราว
