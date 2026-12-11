@@ -6,7 +6,6 @@ from uuid import uuid4
 from pydantic import BaseModel, Field
 
 from app.channels.policies import ChannelPolicyStore
-from app.commands import CommandRegistry
 from app.core import AgentLoop, DEFAULT_SYSTEM_PROMPT
 from app.core.prompt_files import PromptFiles
 from app.memory import ContextManager, SQLiteMemoryStore, SQLiteSessionStore
@@ -111,6 +110,8 @@ class ChannelGateway:
                 "reply": decision.reply_text or "",
                 "stop_reason": "policy_denied",
             }
+
+        from app.commands import CommandRegistry
 
         cmd_registry = CommandRegistry()
         cmd_registry.ensure_defaults()
