@@ -1,5 +1,6 @@
 """Tests for general-purpose tools: list_dir, search_text, and run_command."""
 import asyncio
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -53,15 +54,22 @@ def test_run_command_tool_execution_timeout_and_sandbox(tmp_path: Path):
     tool = RunCommandTool(workspace_root=tmp_path)
     assert tool.risk_level == RiskLevel.DANGEROUS
 
-    ok = asyncio.run(tool.invoke({"command": "python -c \"print(2 + 3)\""}))
+    ok = asyncio.run(tool.invoke({"command": f'"{sys.executable}" -c "print(2 + 3)"'}))
     assert "exit_code: 0" in ok
     assert "5" in ok
 
-    fail = asyncio.run(tool.invoke({"command": "python -c \"import sys; sys.exit(2)\""}))
+    fail = asyncio.run(
+        tool.invoke({"command": f'"{sys.executable}" -c "import sys; sys.exit(2)"'})
+    )
     assert "exit_code: 2" in fail
 
     timed_out = asyncio.run(
-        tool.invoke({"command": "python -c \"import time; time.sleep(3)\"", "timeout_sec": 1})
+        tool.invoke(
+            {
+                "command": f'"{sys.executable}" -c "import time; time.sleep(3)"',
+                "timeout_sec": 1,
+            }
+        )
     )
     assert "timed out" in timed_out
 
@@ -97,7 +105,9 @@ def test_agent_loop_pauses_on_run_command_then_executes_on_approval(tmp_path: Pa
                         ToolCall(
                             id="sh_1",
                             name="run_command",
-                            arguments={"command": "python -c \"print('hello-shell')\""},
+                            arguments={
+                                "command": f'"{sys.executable}" -c "print(\'hello-shell\')"'
+                            },
                         )
                     ],
                 ),

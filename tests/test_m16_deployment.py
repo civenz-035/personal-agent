@@ -31,6 +31,8 @@ def test_validate_settings_production_requires_token(tmp_path: Path, monkeypatch
 
 def test_validate_settings_rejects_invalid_url_and_port(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("APP_ENV", "development")
+    # BEDROCK_PROXY_URL is a legacy alias that wins over MODEL_BASE_URL.
+    monkeypatch.delenv("BEDROCK_PROXY_URL", raising=False)
     monkeypatch.setenv("MODEL_BASE_URL", "ftp://invalid-proxy")
     with pytest.raises(ValueError, match="MODEL_BASE_URL"):
         validate_settings(AppSettings.from_env())

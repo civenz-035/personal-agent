@@ -171,6 +171,6 @@ def test_fastapi_health_and_agent_route_registered():
     assert resp.status_code == 200
     assert resp.json()["status"] == "ok"
 
-    route_paths = {route.path for route in app.routes}
+    route_paths = {getattr(route, "path", None) for route in app.routes}
     assert "/api/agent/run" in route_paths
     assert "/api/chat" in route_paths
