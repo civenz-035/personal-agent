@@ -1647,6 +1647,12 @@ body.approvals-open .drawer {
   color: #111827;
 }
 
+/* An author `display` rule beats the UA `[hidden] { display: none }`, so the
+   QR frame stayed visible after pairing and showed a broken image. */
+.wa-qr-box[hidden] {
+  display: none;
+}
+
 .wa-qr-box img {
   width: 220px;
   height: 220px;
