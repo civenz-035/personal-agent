@@ -171,7 +171,8 @@ def test_agent_loop_with_tool_registry_end_to_end():
     assert result.answer == "12 * 12 equals 144."
     assert result.steps[0].tool_results[0].output == "144"
     assert provider.received_tools[0] is not None
-    assert len(provider.received_tools[0]) == 10
+    assert len(provider.received_tools[0]) == len(registry.list_tools())
+    assert len(provider.received_tools[0]) >= 10
 
 
 def test_fastapi_list_agent_tools_endpoint():
@@ -179,7 +180,7 @@ def test_fastapi_list_agent_tools_endpoint():
     resp = client.get("/api/agent/tools")
     assert resp.status_code == 200
     data = resp.json()
-    assert set(data["tools"]) == {
+    core_tools = {
         "get_current_time",
         "calculator",
         "read_file",
@@ -191,4 +192,8 @@ def test_fastapi_list_agent_tools_endpoint():
         "search_memory",
         "load_skill",
     }
-    assert len(data["schemas"]) == 10
+    remote_tools = {"remote_nodes", "remote_ls", "remote_read", "remote_exec"}
+    returned = set(data["tools"])
+    assert core_tools.issubset(returned)
+    assert (returned - core_tools).issubset(remote_tools)
+    assert len(data["schemas"]) == len(data["tools"])
