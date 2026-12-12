@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 
 .env
+.env.bak*
 data/*
 !data/.gitkeep
 
@@ -12,5 +13,7 @@ data/*
 # WhatsApp Gateway
 whatsapp-gateway/node_modules/
 whatsapp-gateway/auth_info_baileys/
+whatsapp-gateway/auth_info_baileys.bak*/
 whatsapp-gateway/dist/
+whatsapp-gateway/gateway.log
 auth_info_baileys/
