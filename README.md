@@ -190,6 +190,24 @@ WhatsApp → Baileys Gateway (Node.js) → Personal-Agent (Python) → AI Respon
 | --- | --- | --- |
 | `BAILEYS_GATEWAY_URL` | `http://localhost:3001` | URL of the Node.js Baileys gateway |
 | `BAILEYS_GATEWAY_TOKEN` | unset | Optional auth token for gateway |
+| `LOG_LEVEL` | `warn` | Baileys/pino log level (journald) |
+
+**Operations (Linux / dice-lab):**
+
+```bash
+./deploy/deploy_whatsapp_gateway.sh   # pull + tsc build + install unit + restart + health check
+journalctl -u whatsapp-gateway -f     # logs (journald rotates automatically)
+curl -s localhost:3001/health         # {"status":"ok","connected":true,...}
+```
+
+| Behaviour | Detail |
+| --- | --- |
+| Restart is safe | Shutdown calls `socket.end()`, never `socket.logout()` — restarting no longer unlinks the phone |
+| Auth state | `whatsapp-gateway/auth_info_baileys/`; survives restarts |
+| Re-pair / "สร้าง QR ใหม่" | Old creds are renamed to `auth_info_baileys.bak.<reason>.<ts>` (last 3 kept), never deleted |
+| Session unlinked on the phone (401) | Gateway backs up the dead creds, shows a fresh QR, and stops after 3 cycles until you press reset |
+| Reconnect | Single-flight with backoff 5s → 60s; QR rotation no longer restarts the process |
+| Crash guards | `uncaughtException`/`unhandledRejection` are logged instead of exiting (Baileys throws `Boom('Connection Closed')` after a socket dies) |
 
 **Warning:** Using unofficial WhatsApp API may violate WhatsApp ToS. Use at your own risk.
 
