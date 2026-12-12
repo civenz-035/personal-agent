@@ -5,12 +5,12 @@ After=network.target tailscaled.service
 [Service]
 Type=simple
 User=ubuntu
-WorkingDirectory=/mnt/data/projects/personal-agent
+WorkingDirectory=/home/ubuntu/personal-agent
 Environment=PYTHONUNBUFFERED=1
 Environment=APP_HOST=127.0.0.1
 Environment=APP_PORT=8000
-EnvironmentFile=/mnt/data/projects/personal-agent/.env
-ExecStart=/mnt/data/projects/personal-agent/.venv/bin/python -m uvicorn app.main:app --host ${APP_HOST} --port ${APP_PORT}
+EnvironmentFile=/home/ubuntu/personal-agent/.env
+ExecStart=/home/ubuntu/personal-agent/.venv/bin/python -m uvicorn app.main:app --host ${APP_HOST} --port ${APP_PORT}
 Restart=always
 RestartSec=3
 TimeoutStopSec=15
