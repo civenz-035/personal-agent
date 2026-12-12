@@ -22,10 +22,34 @@
 
   if (!openBtn || !modal) return;
 
-  async function refreshStatus() {
-    badgeEl.textContent = "กำลังตรวจสอบ...";
-    badgeEl.className = "wa-badge";
-    errorEl.textContent = "";
+  // Baileys rotates the QR every ~20s, so keep polling while the modal is open.
+  const POLL_MS = 5000;
+  let pollTimer = null;
+  let inFlight = false;
+
+  function startPolling() {
+    if (pollTimer !== null) return;
+    pollTimer = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      refreshStatus({ silent: true });
+    }, POLL_MS);
+  }
+
+  function stopPolling() {
+    if (pollTimer === null) return;
+    window.clearInterval(pollTimer);
+    pollTimer = null;
+  }
+
+  async function refreshStatus({ silent = false } = {}) {
+    if (inFlight) return;
+    inFlight = true;
+
+    if (!silent) {
+      badgeEl.textContent = "กำลังตรวจสอบ...";
+      badgeEl.className = "wa-badge";
+      errorEl.textContent = "";
+    }
 
     try {
       const resp = await fetch("/api/channels/baileys/status");
@@ -75,6 +99,8 @@
       badgeEl.textContent = "ตรวจสอบไม่สำเร็จ";
       badgeEl.className = "wa-badge is-err";
       errorEl.textContent = String(err);
+    } finally {
+      inFlight = false;
     }
   }
 
@@ -83,15 +109,17 @@
     if (settingsBtn) settingsBtn.setAttribute("aria-expanded", "false");
     modal.hidden = false;
     refreshStatus();
+    startPolling();
   }
 
   function closeModal() {
     modal.hidden = true;
+    stopPolling();
   }
 
   openBtn.addEventListener("click", openModal);
   closeBtn?.addEventListener("click", closeModal);
-  refreshBtn?.addEventListener("click", refreshStatus);
+  refreshBtn?.addEventListener("click", () => refreshStatus());
   resetBtn?.addEventListener("click", async () => {
     badgeEl.textContent = "กำลังสร้าง QR ใหม่...";
     badgeEl.className = "wa-badge";
@@ -102,7 +130,8 @@
         const err = await resp.json().catch(() => ({}));
         throw new Error(err.detail || resp.statusText);
       }
-      setTimeout(refreshStatus, 1800);
+      setTimeout(() => refreshStatus({ silent: true }), 1800);
+      startPolling();
     } catch (err) {
       badgeEl.textContent = "รีเซ็ตไม่สำเร็จ";
       badgeEl.className = "wa-badge is-err";
