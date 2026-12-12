@@ -215,10 +215,22 @@ const shutdown = async () => {
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
+// Baileys throws `Boom('Connection Closed')` from background keep-alive/query
+// sends once a socket dies. Without a guard that becomes an uncaught exception
+// and systemd restarts the whole gateway every 10s (389 restarts on 2026-12-12).
+// Log it and let the connection handler drive reconnection instead.
+process.on('unhandledRejection', (reason) => {
+  console.error('⚠️  Unhandled rejection (ignored, reconnect logic handles it):', reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('⚠️  Uncaught exception (ignored, reconnect logic handles it):', err);
+});
+
 console.log('\n📌 Configuration:');
 console.log(`   Agent API: ${config.agentApiUrl}`);
 console.log(`   Agent WS:  ${config.agentWsUrl}`);
 console.log(`   Session:   ${config.sessionPath}`);
 console.log(`   Gateway:   http://localhost:${GATEWAY_PORT}`);
+console.log(`   Log level: ${process.env.LOG_LEVEL || 'warn'}`);
 console.log(`   Allowed:   ${config.allowedSenders.length > 0 ? config.allowedSenders.join(', ') : 'All'}`);
 console.log('');
