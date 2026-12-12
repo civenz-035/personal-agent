@@ -46,10 +46,10 @@ curl http://127.0.0.1:8000/api/health
 
 ### Deploy on the Linux box (LightSail + systemd)
 
-The host `dice-lab` keeps the repo at `/mnt/data/projects/personal-agent`, **not** under `/home/ubuntu`. One command does the whole deploy:
+The host `dice-lab` keeps the repo at `/home/ubuntu/personal-agent`. One command does the whole deploy:
 
 ```bash
-cd /mnt/data/projects/personal-agent
+cd /home/ubuntu/personal-agent
 ./deploy/deploy_lightsail.sh
 ```
 
@@ -59,8 +59,8 @@ The unit hard-codes real paths, so update it whenever the repo moves:
 
 | Setting | Value |
 | --- | --- |
-| `WorkingDirectory` | `/mnt/data/projects/personal-agent` |
-| `EnvironmentFile` | `/mnt/data/projects/personal-agent/.env` |
+| `WorkingDirectory` | `/home/ubuntu/personal-agent` |
+| `EnvironmentFile` | `/home/ubuntu/personal-agent/.env` |
 | `ExecStart` | `.venv/bin/python -m uvicorn app.main:app --host ${APP_HOST} --port ${APP_PORT}` |
 
 Systemd gotchas that each cost a debug session:

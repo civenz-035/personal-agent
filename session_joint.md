@@ -58,7 +58,7 @@ python -m pytest -q                    # baseline ต้องเขียว
 - **localStorage ผูกกับ origin:** `100.69.181.45:8000` กับ `100.119.5.0:8000` คนละที่เก็บ การตั้งค่าไม่ sync
 - **Windows Python 3.9.13:** ใช้ `Optional[...]`, `List[...]` เท่านั้น ห้าม `X | None`
 - **Static cache:** แก้ JS/CSS แล้วต้อง `Ctrl+F5`
-- **แนบไฟล์จำกัดใน `WORKSPACE_ROOT`:** Windows = โฟลเดอร์โปรเจกต์, dice-lab = `/home/ubuntu` (คนละที่) → path ที่พิมพ์ต้องอยู่ใต้ root ของเครื่องนั้น (ไฟล์โปรเจกต์บน dice-lab อยู่ `/mnt/data/...` จึงแนบด้วย path relative ไม่ได้)
+- **แนบไฟล์จำกัดใน `WORKSPACE_ROOT`:** Windows = โฟลเดอร์โปรเจกต์, dice-lab = `/home/ubuntu` (คนละที่) → path ที่พิมพ์ต้องอยู่ใต้ root ของเครื่องนั้น ( repo dice-lab ย้ายมาอยู่ `/home/ubuntu/personal-agent` แล้ว)
 - **badge `Free`:** ขึ้นเฉพาะ model id ที่มีคำว่า `free` — proxy ปัจจุบันยังไม่มีโมเดล چنینชื่อ
 
 ## Backlog (เรียงตามลำดับที่ควรทำ)
@@ -100,7 +100,7 @@ python -m pytest -q                    # baseline ต้องเขียว
 
 - **แก้โค้ด:** วิเคราะห์ → แก้ → รัน pytest → เช็คในเบราว์เซอร์จริง (console error = 0)
 - **Tests:** `python -m pytest -q` ต้องเขียวทั้ง Windows และ dice-lab
-- **Deploy:** `ssh dice-lab 'cd /mnt/data/projects/personal-agent && ./deploy/deploy_lightsail.sh'`
+- **Deploy:** `ssh dice-lab 'cd /home/ubuntu/personal-agent && ./deploy/deploy_lightsail.sh'`
 - **ปิด session:** ดูหัวข้อถัดไป (ห้ามข้าม)
 
 ## ปิด session (Session Summary) — 3 นาที
